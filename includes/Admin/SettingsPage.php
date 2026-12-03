@@ -48,13 +48,16 @@ class SettingsPage {
 		$parent_slug = 'nextgenware';
 
 		if ( empty( menu_page_url( $parent_slug, false ) ) ) {
+			$svg_icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M4.5 16V4h2.6l5.8 8.1V4h2.6v12h-2.6L7.1 7.9V16H4.5z" fill="#2271b1"/></svg>';
+			$icon_url = 'data:image/svg+xml;base64,' . base64_encode( $svg_icon ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
+
 			add_menu_page(
 				__( 'Nextgenware', 'neximage-optimizer' ),
 				__( 'Nextgenware', 'neximage-optimizer' ),
 				'manage_options',
 				$parent_slug,
 				array( $this, 'render_page' ),
-				'dashicons-images-alt2',
+				$icon_url,
 				58
 			);
 		}
@@ -132,6 +135,7 @@ class SettingsPage {
 			'delivery_method'             => $delivery,
 			'excluded_directories'        => sanitize_textarea_field( (string) ( $input['excluded_directories'] ?? '' ) ),
 			'excluded_extensions'         => sanitize_text_field( (string) ( $input['excluded_extensions'] ?? '' ) ),
+			'custom_folders'              => sanitize_textarea_field( (string) ( $input['custom_folders'] ?? '' ) ),
 			'scheduled_bulk_enabled'      => ! empty( $input['scheduled_bulk_enabled'] ),
 			'cron_interval'               => $cron_interval,
 			'batch_size'                  => max( 1, min( 50, absint( $input['batch_size'] ?? $defaults['batch_size'] ) ) ),
@@ -203,6 +207,27 @@ class SettingsPage {
 				__( 'Reset %d failed job(s) to pending.', 'neximage-optimizer' ),
 				$reset
 			);
+		} elseif ( 'optimize_custom_folders' === $action ) {
+			$res     = $this->plugin->custom_folders->optimize_custom_folders();
+			$message = sprintf(
+				/* translators: 1: processed count, 2: saved KB */
+				__( 'Custom folders: %1$d image(s) optimized (%2$s KB saved).', 'neximage-optimizer' ),
+				$res['processed'],
+				round( $res['saved_bytes'] / 1024, 2 )
+			);
+		} elseif ( 'clean_orphans' === $action ) {
+			$removed = $this->plugin->cleanup->clean_orphaned_variants();
+			$message = sprintf(
+				/* translators: %d: removed count */
+				__( 'Removed %d orphaned WebP/AVIF file(s).', 'neximage-optimizer' ),
+				$removed
+			);
+		} elseif ( 'apply_htaccess' === $action ) {
+			$ok      = $this->plugin->rewrite_rules->apply_htaccess_rules();
+			$message = $ok ? __( 'Apache .htaccess rules applied.', 'neximage-optimizer' ) : __( 'Failed to write .htaccess rules.', 'neximage-optimizer' );
+		} elseif ( 'remove_htaccess' === $action ) {
+			$ok      = $this->plugin->rewrite_rules->remove_htaccess_rules();
+			$message = $ok ? __( 'Apache .htaccess rules removed.', 'neximage-optimizer' ) : __( 'Failed to remove .htaccess rules.', 'neximage-optimizer' );
 		} else {
 			wp_send_json_error( array( 'message' => __( 'Invalid action.', 'neximage-optimizer' ) ), 400 );
 		}
@@ -366,6 +391,8 @@ class SettingsPage {
 						<button type="button" data-nex-action="process_batch" class="button button-primary neximage-ajax-btn"><?php esc_html_e( 'Process Batch', 'neximage-optimizer' ); ?></button>
 						<button type="button" id="neximage-process-all" class="button button-secondary"><?php esc_html_e( 'Process All', 'neximage-optimizer' ); ?></button>
 						<button type="button" data-nex-action="retry_failed" class="button neximage-ajax-btn"><?php esc_html_e( 'Retry Failed', 'neximage-optimizer' ); ?></button>
+						<button type="button" data-nex-action="optimize_custom_folders" class="button neximage-ajax-btn"><?php esc_html_e( 'Optimize Custom Folders', 'neximage-optimizer' ); ?></button>
+						<button type="button" data-nex-action="clean_orphans" class="button neximage-ajax-btn"><?php esc_html_e( 'Clean Orphaned Files', 'neximage-optimizer' ); ?></button>
 						<button type="button" id="neximage-refresh-status" class="button"><?php esc_html_e( 'Refresh Status', 'neximage-optimizer' ); ?></button>
 					</div>
 					<p id="neximage-ajax-status" style="margin-top:8px;font-style:italic;color:#2271b1;"></p>
@@ -487,6 +514,19 @@ class SettingsPage {
 							<input type="text" name="neximage_settings[excluded_extensions]" value="<?php echo esc_attr( (string) $settings['excluded_extensions'] ); ?>" class="regular-text"></label></p>
 							<p><label><?php esc_html_e( 'Excluded directories (one per line):', 'neximage-optimizer' ); ?><br>
 							<textarea name="neximage_settings[excluded_directories]" rows="3" class="large-text"><?php echo esc_textarea( (string) $settings['excluded_directories'] ); ?></textarea></label></p>
+							<p><label><?php esc_html_e( 'Custom folders to optimize (relative to wp-content, one per line):', 'neximage-optimizer' ); ?><br>
+							<textarea name="neximage_settings[custom_folders]" rows="3" class="large-text" placeholder="themes/electro-child/assets"><?php echo esc_textarea( (string) $settings['custom_folders'] ); ?></textarea></label></p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Server Rewrite Rules (Apache / Nginx)', 'neximage-optimizer' ); ?></th>
+						<td>
+							<p>
+								<button type="button" data-nex-action="apply_htaccess" class="button neximage-ajax-btn"><?php esc_html_e( 'Apply .htaccess Rules', 'neximage-optimizer' ); ?></button>
+								<button type="button" data-nex-action="remove_htaccess" class="button neximage-ajax-btn"><?php esc_html_e( 'Remove .htaccess Rules', 'neximage-optimizer' ); ?></button>
+							</p>
+							<p class="description"><?php esc_html_e( 'Nginx configuration snippet (add to your server block):', 'neximage-optimizer' ); ?></p>
+							<textarea readonly rows="7" class="large-text code"><?php echo esc_textarea( $this->plugin->rewrite_rules->get_nginx_snippet() ); ?></textarea>
 						</td>
 					</tr>
 				</table>

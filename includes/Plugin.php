@@ -12,10 +12,13 @@ namespace NexImage;
 use NexImage\Admin\MediaLibraryIntegration;
 use NexImage\Admin\SettingsPage;
 use NexImage\Delivery\DeliveryManager;
+use NexImage\Delivery\RewriteRulesService;
 use NexImage\Queue\QueueRepository;
 use NexImage\Queue\QueueWorker;
 use NexImage\Services\BackupService;
 use NexImage\Services\CapabilityService;
+use NexImage\Services\CleanupService;
+use NexImage\Services\CustomFolderService;
 use NexImage\Services\OptimizerService;
 use NexImage\Services\Settings;
 use NexImage\Services\StatsService;
@@ -34,14 +37,20 @@ class Plugin {
 	public OptimizerService $optimizer;
 	public QueueRepository $queue;
 	public QueueWorker $worker;
+	public CleanupService $cleanup;
+	public CustomFolderService $custom_folders;
+	public RewriteRulesService $rewrite_rules;
 
 	private function __construct() {
-		$this->capabilities = new CapabilityService();
-		$this->backups      = new BackupService();
-		$this->stats        = new StatsService();
-		$this->optimizer    = new OptimizerService( $this->capabilities, $this->backups, $this->stats );
-		$this->queue        = new QueueRepository();
-		$this->worker       = new QueueWorker( $this->queue, $this->optimizer );
+		$this->capabilities   = new CapabilityService();
+		$this->backups        = new BackupService();
+		$this->stats          = new StatsService();
+		$this->optimizer      = new OptimizerService( $this->capabilities, $this->backups, $this->stats );
+		$this->queue          = new QueueRepository();
+		$this->worker         = new QueueWorker( $this->queue, $this->optimizer );
+		$this->cleanup        = new CleanupService( $this->backups );
+		$this->custom_folders = new CustomFolderService( $this->optimizer, $this->capabilities, $this->backups );
+		$this->rewrite_rules  = new RewriteRulesService();
 	}
 
 	/**
@@ -96,6 +105,7 @@ class Plugin {
 	public function init(): void {
 		add_filter( 'cron_schedules', array( $this, 'register_cron_schedules' ) );
 		add_action( 'neximage_process_queue', array( $this->worker, 'process_batch' ) );
+		add_action( 'delete_attachment', array( $this->cleanup, 'handle_delete_attachment' ) );
 
 		if ( Settings::get( 'auto_optimize', true ) ) {
 			add_filter( 'wp_generate_attachment_metadata', array( $this, 'handle_upload_metadata' ), 20, 2 );

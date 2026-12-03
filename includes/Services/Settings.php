@@ -41,6 +41,7 @@ class Settings {
 			'delivery_method'            => 'picture', // none | picture | accept_header
 			'excluded_directories'       => '',
 			'excluded_extensions'        => '',
+			'custom_folders'             => '',
 			'scheduled_bulk_enabled'     => true,
 			'cron_interval'              => 'hourly',
 			'batch_size'                 => 5,
