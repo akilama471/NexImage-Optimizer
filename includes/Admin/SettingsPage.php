@@ -1,0 +1,736 @@
+<?php
+/**
+ * Admin settings, bulk queue, and analytics page.
+ *
+ * @package NexImage\Admin
+ */
+
+declare(strict_types=1);
+
+namespace NexImage\Admin;
+
+use NexImage\Plugin;
+use NexImage\Services\Settings;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+class SettingsPage {
+
+	private Plugin $plugin;
+
+	public function __construct( Plugin $plugin ) {
+		$this->plugin = $plugin;
+	}
+
+	/**
+	 * Register admin menu, settings, and action handlers.
+	 *
+	 * @return void
+	 */
+	public function register(): void {
+		add_action( 'admin_menu', array( $this, 'add_menu' ) );
+		add_action( 'admin_init', array( $this, 'register_settings' ) );
+		add_action( 'admin_post_neximage_bulk_action', array( $this, 'handle_bulk_action' ) );
+		add_action( 'wp_ajax_neximage_bulk_action', array( $this, 'handle_ajax_bulk_action' ) );
+		add_action( 'wp_ajax_neximage_save_settings', array( $this, 'handle_ajax_save_settings' ) );
+		add_action( 'wp_ajax_neximage_get_status', array( $this, 'handle_ajax_get_status' ) );
+		add_action( 'wp_ajax_neximage_clear_backups', array( $this, 'handle_ajax_clear_backups' ) );
+	}
+
+	/**
+	 * Add Nextgenware top-level menu (if not already registered) and NexImage Optimizer submenu.
+	 *
+	 * @return void
+	 */
+	public function add_menu(): void {
+		$parent_slug = 'nextgenware';
+
+		if ( empty( menu_page_url( $parent_slug, false ) ) ) {
+			add_menu_page(
+				__( 'Nextgenware', 'neximage-optimizer' ),
+				__( 'Nextgenware', 'neximage-optimizer' ),
+				'manage_options',
+				$parent_slug,
+				array( $this, 'render_page' ),
+				'dashicons-images-alt2',
+				58
+			);
+		}
+
+		add_submenu_page(
+			$parent_slug,
+			__( 'NexImage Optimizer', 'neximage-optimizer' ),
+			__( 'NexImage Optimizer', 'neximage-optimizer' ),
+			'manage_options',
+			'neximage-optimizer',
+			array( $this, 'render_page' )
+		);
+
+		// Remove auto-generated duplicate first submenu if parent slug differs from plugin slug.
+		remove_submenu_page( $parent_slug, $parent_slug );
+	}
+
+	/**
+	 * Register plugin settings.
+	 *
+	 * @return void
+	 */
+	public function register_settings(): void {
+		register_setting(
+			'neximage_settings_group',
+			Settings::OPTION_KEY,
+			array(
+				'type'              => 'array',
+				'sanitize_callback' => array( $this, 'sanitize_settings' ),
+				'default'           => Settings::defaults(),
+			)
+		);
+	}
+
+	/**
+	 * Sanitize settings input.
+	 *
+	 * @param mixed $input Raw input.
+	 * @return array<string, mixed>
+	 */
+	public function sanitize_settings( mixed $input ): array {
+		$input    = is_array( $input ) ? $input : array();
+		$defaults = Settings::defaults();
+
+		$mode = sanitize_text_field( (string) ( $input['compression_mode'] ?? $defaults['compression_mode'] ) );
+		if ( ! in_array( $mode, array( 'lossy', 'lossless', 'smart' ), true ) ) {
+			$mode = 'smart';
+		}
+
+		$delivery = sanitize_text_field( (string) ( $input['delivery_method'] ?? $defaults['delivery_method'] ) );
+		if ( ! in_array( $delivery, array( 'none', 'picture', 'accept_header' ), true ) ) {
+			$delivery = 'picture';
+		}
+
+		$cron_interval = sanitize_text_field( (string) ( $input['cron_interval'] ?? $defaults['cron_interval'] ) );
+		if ( ! in_array( $cron_interval, array( 'neximage_5min', 'neximage_15min', 'neximage_30min', 'hourly', 'twicedaily', 'daily' ), true ) ) {
+			$cron_interval = 'hourly';
+		}
+
+		return array(
+			'compression_mode'            => $mode,
+			'jpeg_quality'                => max( 1, min( 100, absint( $input['jpeg_quality'] ?? $defaults['jpeg_quality'] ) ) ),
+			'webp_enabled'                => ! empty( $input['webp_enabled'] ),
+			'webp_quality'                => max( 1, min( 100, absint( $input['webp_quality'] ?? $defaults['webp_quality'] ) ) ),
+			'avif_enabled'                => ! empty( $input['avif_enabled'] ),
+			'avif_quality'                => max( 1, min( 100, absint( $input['avif_quality'] ?? $defaults['avif_quality'] ) ) ),
+			'auto_optimize'               => ! empty( $input['auto_optimize'] ),
+			'optimize_thumbnails'         => ! empty( $input['optimize_thumbnails'] ),
+			'resize_enabled'              => ! empty( $input['resize_enabled'] ),
+			'max_width'                   => max( 100, absint( $input['max_width'] ?? $defaults['max_width'] ) ),
+			'max_height'                  => max( 100, absint( $input['max_height'] ?? $defaults['max_height'] ) ),
+			'strip_metadata'              => ! empty( $input['strip_metadata'] ),
+			'preserve_animated_gif'       => ! empty( $input['preserve_animated_gif'] ),
+			'backup_enabled'              => ! empty( $input['backup_enabled'] ),
+			'delivery_method'             => $delivery,
+			'excluded_directories'        => sanitize_textarea_field( (string) ( $input['excluded_directories'] ?? '' ) ),
+			'excluded_extensions'         => sanitize_text_field( (string) ( $input['excluded_extensions'] ?? '' ) ),
+			'scheduled_bulk_enabled'      => ! empty( $input['scheduled_bulk_enabled'] ),
+			'cron_interval'               => $cron_interval,
+			'batch_size'                  => max( 1, min( 50, absint( $input['batch_size'] ?? $defaults['batch_size'] ) ) ),
+			'max_retries'                 => max( 1, min( 10, absint( $input['max_retries'] ?? $defaults['max_retries'] ) ) ),
+			'delete_backups_on_uninstall' => ! empty( $input['delete_backups_on_uninstall'] ),
+		);
+	}
+
+	/**
+	 * Handle bulk queue actions (scan, process batch, retry failed).
+	 *
+	 * @return void
+	 */
+	public function handle_bulk_action(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'Unauthorized.', 'neximage-optimizer' ) );
+		}
+		check_admin_referer( 'neximage_bulk_action_nonce' );
+
+		$action = isset( $_POST['neximage_action'] ) ? sanitize_text_field( wp_unslash( $_POST['neximage_action'] ) ) : '';
+
+		if ( 'scan' === $action ) {
+			$this->plugin->worker->enqueue_unoptimized();
+		} elseif ( 'process_batch' === $action ) {
+			$this->plugin->worker->process_batch();
+		} elseif ( 'retry_failed' === $action ) {
+			$this->plugin->queue->retry_failed();
+		}
+
+		wp_safe_redirect( admin_url( 'admin.php?page=neximage-optimizer&updated=1' ) );
+		exit;
+	}
+
+	/**
+	 * Handle AJAX bulk queue actions and return live stats/counts.
+	 *
+	 * @return void
+	 */
+	public function handle_ajax_bulk_action(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized.', 'neximage-optimizer' ) ), 403 );
+		}
+		check_ajax_referer( 'neximage_ajax_nonce', 'nonce' );
+
+		$action  = isset( $_POST['neximage_action'] ) ? sanitize_text_field( wp_unslash( $_POST['neximage_action'] ) ) : '';
+		$message = '';
+		$batch   = array( 'processed' => 0, 'succeeded' => 0, 'failed' => 0 );
+
+		if ( 'scan' === $action ) {
+			$enqueued = $this->plugin->worker->enqueue_unoptimized();
+			$message  = sprintf(
+				/* translators: %d: number of enqueued images */
+				__( 'Scanned Media Library: %d image(s) queued.', 'neximage-optimizer' ),
+				$enqueued
+			);
+		} elseif ( 'process_batch' === $action ) {
+			$batch   = $this->plugin->worker->process_batch();
+			$message = sprintf(
+				/* translators: 1: processed, 2: succeeded, 3: failed */
+				__( 'Batch complete: %1$d processed (%2$d succeeded, %3$d failed).', 'neximage-optimizer' ),
+				$batch['processed'],
+				$batch['succeeded'],
+				$batch['failed']
+			);
+		} elseif ( 'retry_failed' === $action ) {
+			$reset   = $this->plugin->queue->retry_failed();
+			$message = sprintf(
+				/* translators: %d: number of reset jobs */
+				__( 'Reset %d failed job(s) to pending.', 'neximage-optimizer' ),
+				$reset
+			);
+		} else {
+			wp_send_json_error( array( 'message' => __( 'Invalid action.', 'neximage-optimizer' ) ), 400 );
+		}
+
+		$totals = $this->plugin->stats->get_totals();
+		$counts = $this->plugin->queue->get_counts();
+
+		wp_send_json_success(
+			array(
+				'message'          => $message,
+				'batch'            => $batch,
+				'counts'           => $counts,
+				'jobs'             => $this->plugin->queue->get_recent_jobs( 30 ),
+				'images_optimized' => (int) ( $totals['images_optimized'] ?? 0 ),
+				'saved_mb'         => round( ( $totals['saved_bytes'] ?? 0 ) / 1048576, 2 ),
+			)
+		);
+	}
+
+	/**
+	 * Handle AJAX status refresh for live queue monitoring.
+	 *
+	 * @return void
+	 */
+	public function handle_ajax_get_status(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized.', 'neximage-optimizer' ) ), 403 );
+		}
+		check_ajax_referer( 'neximage_ajax_nonce', 'nonce' );
+
+		$totals = $this->plugin->stats->get_totals();
+		$counts = $this->plugin->queue->get_counts();
+
+		wp_send_json_success(
+			array(
+				'counts'           => $counts,
+				'jobs'             => $this->plugin->queue->get_recent_jobs( 30 ),
+				'images_optimized' => (int) ( $totals['images_optimized'] ?? 0 ),
+				'saved_mb'         => round( ( $totals['saved_bytes'] ?? 0 ) / 1048576, 2 ),
+			)
+		);
+	}
+
+	/**
+	 * Handle AJAX request to delete all original backup images.
+	 *
+	 * @return void
+	 */
+	public function handle_ajax_clear_backups(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized.', 'neximage-optimizer' ) ), 403 );
+		}
+		check_ajax_referer( 'neximage_ajax_nonce', 'nonce' );
+
+		if ( $this->plugin->backups->clear_all_backups() ) {
+			wp_send_json_success( array( 'message' => __( 'All original backup images have been permanently deleted.', 'neximage-optimizer' ) ) );
+		}
+
+		wp_send_json_error( array( 'message' => __( 'Failed to clear backup directory.', 'neximage-optimizer' ) ), 500 );
+	}
+
+	/**
+	 * Handle AJAX settings save without page reload.
+	 *
+	 * @return void
+	 */
+	public function handle_ajax_save_settings(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized.', 'neximage-optimizer' ) ), 403 );
+		}
+		check_ajax_referer( 'neximage_ajax_nonce', 'nonce' );
+
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$raw       = isset( $_POST['neximage_settings'] ) ? wp_unslash( $_POST['neximage_settings'] ) : array();
+		$sanitized = $this->sanitize_settings( $raw );
+		update_option( Settings::OPTION_KEY, $sanitized );
+		Plugin::reschedule_cron( (string) $sanitized['cron_interval'] );
+
+		wp_send_json_success(
+			array(
+				'message' => __( 'Settings saved successfully.', 'neximage-optimizer' ),
+			)
+		);
+	}
+
+	/**
+	 * Render the admin settings and bulk dashboard.
+	 *
+	 * @return void
+	 */
+	public function render_page(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$settings   = Settings::all();
+		$caps       = $this->plugin->capabilities->get_capabilities();
+		$conflicts  = $this->plugin->capabilities->get_conflicting_plugins();
+		$totals     = $this->plugin->stats->get_totals();
+		$counts     = $this->plugin->queue->get_counts();
+		$saved_mb   = round( ( $totals['saved_bytes'] ?? 0 ) / 1048576, 2 );
+		$active_tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'bulk';
+		if ( ! in_array( $active_tab, array( 'bulk', 'settings' ), true ) ) {
+			$active_tab = 'bulk';
+		}
+		?>
+		<div class="wrap">
+			<h1><?php esc_html_e( 'NexImage Optimizer', 'neximage-optimizer' ); ?></h1>
+			<p><?php esc_html_e( '100% Free, Self-Hosted Image Optimization (WebP & AVIF) by Nextgenware.', 'neximage-optimizer' ); ?></p>
+
+			<?php if ( ! empty( $conflicts ) ) : ?>
+				<div class="notice notice-warning inline" style="margin:12px 0;">
+					<p>
+						<strong><?php esc_html_e( 'Conflicting Image Optimization Plugins Detected:', 'neximage-optimizer' ); ?></strong>
+						<?php echo esc_html( implode( ', ', $conflicts ) ); ?>.
+						<?php esc_html_e( 'Please deactivate them to avoid duplicate optimization or delivery conflicts.', 'neximage-optimizer' ); ?>
+					</p>
+				</div>
+			<?php endif; ?>
+
+			<nav class="nav-tab-wrapper" style="margin-bottom:16px;">
+				<a href="#bulk" data-nex-tab="bulk" class="nav-tab <?php echo 'bulk' === $active_tab ? 'nav-tab-active' : ''; ?>">
+					<?php esc_html_e( 'Bulk Optimization & Queue', 'neximage-optimizer' ); ?>
+				</a>
+				<a href="#settings" data-nex-tab="settings" class="nav-tab <?php echo 'settings' === $active_tab ? 'nav-tab-active' : ''; ?>">
+					<?php esc_html_e( 'Configuration', 'neximage-optimizer' ); ?>
+				</a>
+			</nav>
+
+			<div id="neximage-tab-bulk" class="neximage-tab-panel" style="<?php echo 'bulk' === $active_tab ? '' : 'display:none;'; ?>">
+			<div style="display:flex;gap:16px;flex-wrap:wrap;margin:16px 0;">
+				<div class="card" style="padding:12px 16px;min-width:220px;">
+					<h3><?php esc_html_e( 'Server Capabilities', 'neximage-optimizer' ); ?></h3>
+					<p><strong><?php esc_html_e( 'Active Engine:', 'neximage-optimizer' ); ?></strong> <?php echo esc_html( strtoupper( (string) $caps['active_engine'] ) ); ?></p>
+					<p><strong><?php esc_html_e( 'WebP Support:', 'neximage-optimizer' ); ?></strong> <?php echo $caps['webp_supported'] ? esc_html__( 'Yes', 'neximage-optimizer' ) : esc_html__( 'No', 'neximage-optimizer' ); ?></p>
+					<p><strong><?php esc_html_e( 'AVIF Support:', 'neximage-optimizer' ); ?></strong> <?php echo $caps['avif_supported'] ? esc_html__( 'Yes', 'neximage-optimizer' ) : esc_html__( 'No', 'neximage-optimizer' ); ?></p>
+				</div>
+
+				<div class="card" style="padding:12px 16px;min-width:220px;">
+					<h3><?php esc_html_e( 'Storage Analytics', 'neximage-optimizer' ); ?></h3>
+					<p><strong><?php esc_html_e( 'Images Optimized:', 'neximage-optimizer' ); ?></strong> <span id="neximage-stat-optimized"><?php echo esc_html( (string) $totals['images_optimized'] ); ?></span></p>
+					<p><strong><?php esc_html_e( 'Total Saved:', 'neximage-optimizer' ); ?></strong> <span id="neximage-stat-saved"><?php echo esc_html( $saved_mb . ' MB' ); ?></span></p>
+				</div>
+
+				<div class="card" style="padding:12px 16px;min-width:280px;">
+					<h3><?php esc_html_e( 'Bulk Queue', 'neximage-optimizer' ); ?></h3>
+					<p>
+						<?php esc_html_e( 'Job Status:', 'neximage-optimizer' ); ?>
+						<strong id="neximage-job-running" style="color:<?php echo ! empty( $counts['processing'] ) ? '#d63638' : '#00a32a'; ?>;">
+							<?php echo ! empty( $counts['processing'] ) ? esc_html__( 'Running', 'neximage-optimizer' ) : esc_html__( 'Idle', 'neximage-optimizer' ); ?>
+						</strong>
+					</p>
+					<p>
+						<?php esc_html_e( 'Pending:', 'neximage-optimizer' ); ?> <strong id="neximage-q-pending"><?php echo esc_html( (string) $counts['pending'] ); ?></strong> |
+						<?php esc_html_e( 'In Progress:', 'neximage-optimizer' ); ?> <strong id="neximage-q-processing"><?php echo esc_html( (string) ( $counts['processing'] ?? 0 ) ); ?></strong> |
+						<?php esc_html_e( 'Completed:', 'neximage-optimizer' ); ?> <strong id="neximage-q-completed"><?php echo esc_html( (string) $counts['completed'] ); ?></strong> |
+						<?php esc_html_e( 'Failed:', 'neximage-optimizer' ); ?> <strong id="neximage-q-failed"><?php echo esc_html( (string) $counts['failed'] ); ?></strong>
+					</p>
+					<div id="neximage-ajax-controls" style="display:flex;gap:6px;flex-wrap:wrap;">
+						<button type="button" data-nex-action="scan" class="button neximage-ajax-btn"><?php esc_html_e( 'Scan Media', 'neximage-optimizer' ); ?></button>
+						<button type="button" data-nex-action="process_batch" class="button button-primary neximage-ajax-btn"><?php esc_html_e( 'Process Batch', 'neximage-optimizer' ); ?></button>
+						<button type="button" id="neximage-process-all" class="button button-secondary"><?php esc_html_e( 'Process All', 'neximage-optimizer' ); ?></button>
+						<button type="button" data-nex-action="retry_failed" class="button neximage-ajax-btn"><?php esc_html_e( 'Retry Failed', 'neximage-optimizer' ); ?></button>
+						<button type="button" id="neximage-refresh-status" class="button"><?php esc_html_e( 'Refresh Status', 'neximage-optimizer' ); ?></button>
+					</div>
+					<p id="neximage-ajax-status" style="margin-top:8px;font-style:italic;color:#2271b1;"></p>
+				</div>
+			</div>
+
+			<h2><?php esc_html_e( 'Live Optimization Status', 'neximage-optimizer' ); ?></h2>
+			<table class="widefat striped" style="max-width:1000px;">
+				<thead>
+					<tr>
+						<th><?php esc_html_e( 'Image', 'neximage-optimizer' ); ?></th>
+						<th><?php esc_html_e( 'Status', 'neximage-optimizer' ); ?></th>
+						<th><?php esc_html_e( 'Details / Stats', 'neximage-optimizer' ); ?></th>
+						<th><?php esc_html_e( 'Updated', 'neximage-optimizer' ); ?></th>
+					</tr>
+				</thead>
+				<tbody id="neximage-jobs-tbody">
+					<?php
+					$recent_jobs = $this->plugin->queue->get_recent_jobs( 30 );
+					if ( empty( $recent_jobs ) ) :
+						?>
+						<tr><td colspan="4"><?php esc_html_e( 'No optimization jobs recorded yet. Click "Scan Media" to begin.', 'neximage-optimizer' ); ?></td></tr>
+					<?php else : ?>
+						<?php foreach ( $recent_jobs as $job ) : ?>
+							<tr>
+								<td><?php echo esc_html( '#' . $job['attachment_id'] . ' — ' . $job['title'] ); ?></td>
+								<td><strong><?php echo esc_html( ucfirst( $job['status'] ) ); ?></strong></td>
+								<td><?php echo esc_html( $job['details'] ); ?></td>
+								<td><?php echo esc_html( $job['updated_at'] ); ?></td>
+							</tr>
+						<?php endforeach; ?>
+					<?php endif; ?>
+				</tbody>
+			</table>
+			</div>
+
+			<div id="neximage-tab-settings" class="neximage-tab-panel" style="<?php echo 'settings' === $active_tab ? '' : 'display:none;'; ?>">
+			<form id="neximage-settings-form" method="post" action="options.php">
+				<?php settings_fields( 'neximage_settings_group' ); ?>
+				<table class="form-table" role="presentation">
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Compression Mode', 'neximage-optimizer' ); ?></th>
+						<td>
+							<select name="neximage_settings[compression_mode]">
+								<option value="smart" <?php selected( $settings['compression_mode'], 'smart' ); ?>><?php esc_html_e( 'Smart (Recommended)', 'neximage-optimizer' ); ?></option>
+								<option value="lossy" <?php selected( $settings['compression_mode'], 'lossy' ); ?>><?php esc_html_e( 'Lossy', 'neximage-optimizer' ); ?></option>
+								<option value="lossless" <?php selected( $settings['compression_mode'], 'lossless' ); ?>><?php esc_html_e( 'Lossless', 'neximage-optimizer' ); ?></option>
+							</select>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'JPEG / WebP / AVIF Quality', 'neximage-optimizer' ); ?></th>
+						<td>
+							<label>JPEG: <input type="number" min="1" max="100" name="neximage_settings[jpeg_quality]" value="<?php echo esc_attr( (string) $settings['jpeg_quality'] ); ?>" class="small-text"></label>
+							<label style="margin-left:12px;">WebP: <input type="number" min="1" max="100" name="neximage_settings[webp_quality]" value="<?php echo esc_attr( (string) $settings['webp_quality'] ); ?>" class="small-text"></label>
+							<label style="margin-left:12px;">AVIF: <input type="number" min="1" max="100" name="neximage_settings[avif_quality]" value="<?php echo esc_attr( (string) $settings['avif_quality'] ); ?>" class="small-text"></label>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Modern Formats', 'neximage-optimizer' ); ?></th>
+						<td>
+							<label><input type="checkbox" name="neximage_settings[webp_enabled]" value="1" <?php checked( ! empty( $settings['webp_enabled'] ) ); ?>> <?php esc_html_e( 'Generate WebP', 'neximage-optimizer' ); ?></label><br>
+							<label><input type="checkbox" name="neximage_settings[avif_enabled]" value="1" <?php checked( ! empty( $settings['avif_enabled'] ) ); ?>> <?php esc_html_e( 'Generate AVIF', 'neximage-optimizer' ); ?></label>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Delivery Method', 'neximage-optimizer' ); ?></th>
+						<td>
+							<select name="neximage_settings[delivery_method]">
+								<option value="picture" <?php selected( $settings['delivery_method'], 'picture' ); ?>><?php esc_html_e( '<picture> Tag Wrapper (Recommended)', 'neximage-optimizer' ); ?></option>
+								<option value="accept_header" <?php selected( $settings['delivery_method'], 'accept_header' ); ?>><?php esc_html_e( 'Accept Header URL Rewrite', 'neximage-optimizer' ); ?></option>
+								<option value="none" <?php selected( $settings['delivery_method'], 'none' ); ?>><?php esc_html_e( 'Disabled (Generate Only)', 'neximage-optimizer' ); ?></option>
+							</select>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Optimization Options', 'neximage-optimizer' ); ?></th>
+						<td>
+							<label><input type="checkbox" name="neximage_settings[auto_optimize]" value="1" <?php checked( ! empty( $settings['auto_optimize'] ) ); ?>> <?php esc_html_e( 'Auto-optimize new uploads', 'neximage-optimizer' ); ?></label><br>
+							<label><input type="checkbox" name="neximage_settings[optimize_thumbnails]" value="1" <?php checked( ! empty( $settings['optimize_thumbnails'] ) ); ?>> <?php esc_html_e( 'Optimize all WordPress thumbnail sizes', 'neximage-optimizer' ); ?></label><br>
+							<label><input type="checkbox" name="neximage_settings[backup_enabled]" value="1" <?php checked( ! empty( $settings['backup_enabled'] ) ); ?>> <?php esc_html_e( 'Backup original images before optimization', 'neximage-optimizer' ); ?></label><br>
+							<label><input type="checkbox" name="neximage_settings[strip_metadata]" value="1" <?php checked( ! empty( $settings['strip_metadata'] ) ); ?>> <?php esc_html_e( 'Strip EXIF metadata (preserve orientation)', 'neximage-optimizer' ); ?></label><br>
+							<label><input type="checkbox" name="neximage_settings[preserve_animated_gif]" value="1" <?php checked( ! empty( $settings['preserve_animated_gif'] ) ); ?>> <?php esc_html_e( 'Preserve animated GIFs', 'neximage-optimizer' ); ?></label>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Resize Oversized Images', 'neximage-optimizer' ); ?></th>
+						<td>
+							<label><input type="checkbox" name="neximage_settings[resize_enabled]" value="1" <?php checked( ! empty( $settings['resize_enabled'] ) ); ?>> <?php esc_html_e( 'Enable max dimensions:', 'neximage-optimizer' ); ?></label>
+							<input type="number" name="neximage_settings[max_width]" value="<?php echo esc_attr( (string) $settings['max_width'] ); ?>" class="small-text"> x
+							<input type="number" name="neximage_settings[max_height]" value="<?php echo esc_attr( (string) $settings['max_height'] ); ?>" class="small-text"> px
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Bulk Batch Size', 'neximage-optimizer' ); ?></th>
+						<td>
+							<input type="number" min="1" max="50" name="neximage_settings[batch_size]" value="<?php echo esc_attr( (string) $settings['batch_size'] ); ?>" class="small-text">
+							<p class="description"><?php esc_html_e( 'Number of images processed per batch (1–50).', 'neximage-optimizer' ); ?></p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Background Queue Schedule', 'neximage-optimizer' ); ?></th>
+						<td>
+							<select name="neximage_settings[cron_interval]">
+								<option value="neximage_5min" <?php selected( $settings['cron_interval'], 'neximage_5min' ); ?>><?php esc_html_e( 'Every 5 Minutes', 'neximage-optimizer' ); ?></option>
+								<option value="neximage_15min" <?php selected( $settings['cron_interval'], 'neximage_15min' ); ?>><?php esc_html_e( 'Every 15 Minutes', 'neximage-optimizer' ); ?></option>
+								<option value="neximage_30min" <?php selected( $settings['cron_interval'], 'neximage_30min' ); ?>><?php esc_html_e( 'Every 30 Minutes', 'neximage-optimizer' ); ?></option>
+								<option value="hourly" <?php selected( $settings['cron_interval'], 'hourly' ); ?>><?php esc_html_e( 'Every Hour (Default)', 'neximage-optimizer' ); ?></option>
+								<option value="twicedaily" <?php selected( $settings['cron_interval'], 'twicedaily' ); ?>><?php esc_html_e( 'Twice Daily', 'neximage-optimizer' ); ?></option>
+								<option value="daily" <?php selected( $settings['cron_interval'], 'daily' ); ?>><?php esc_html_e( 'Daily', 'neximage-optimizer' ); ?></option>
+							</select>
+							<p class="description"><?php esc_html_e( 'How often WP-Cron processes pending queue images in the background.', 'neximage-optimizer' ); ?></p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Exclusions', 'neximage-optimizer' ); ?></th>
+						<td>
+							<p><label><?php esc_html_e( 'Excluded extensions (comma-separated, e.g. gif,svg):', 'neximage-optimizer' ); ?><br>
+							<input type="text" name="neximage_settings[excluded_extensions]" value="<?php echo esc_attr( (string) $settings['excluded_extensions'] ); ?>" class="regular-text"></label></p>
+							<p><label><?php esc_html_e( 'Excluded directories (one per line):', 'neximage-optimizer' ); ?><br>
+							<textarea name="neximage_settings[excluded_directories]" rows="3" class="large-text"><?php echo esc_textarea( (string) $settings['excluded_directories'] ); ?></textarea></label></p>
+						</td>
+					</tr>
+				</table>
+				<?php submit_button( __( 'Save Settings', 'neximage-optimizer' ), 'primary', 'submit', false ); ?>
+				<span id="neximage-settings-status" style="margin-left:12px;font-weight:600;color:#00a32a;"></span>
+			</form>
+
+			<hr style="margin:24px 0;">
+			<div class="card" style="padding:14px 18px;max-width:720px;border-left:4px solid #d63638;">
+				<h3 style="color:#d63638;margin-top:0;"><?php esc_html_e( 'Danger Zone: Clear Original Backups', 'neximage-optimizer' ); ?></h3>
+				<p><?php esc_html_e( 'Warning: Deleting original backup images frees up disk space, but you will NO LONGER be able to restore original unoptimized images.', 'neximage-optimizer' ); ?></p>
+				<p>
+					<label>
+						<input type="checkbox" id="neximage-confirm-clear-backups">
+						<?php esc_html_e( 'I understand that this action is permanent and cannot be undone.', 'neximage-optimizer' ); ?>
+					</label>
+				</p>
+				<button type="button" id="neximage-clear-backups-btn" class="button" style="color:#d63638;border-color:#d63638;" disabled>
+					<?php esc_html_e( 'Clear All Original Backups', 'neximage-optimizer' ); ?>
+				</button>
+				<span id="neximage-clear-backups-status" style="margin-left:12px;font-weight:600;"></span>
+			</div>
+			</div>
+		</div>
+		<script>
+		(function() {
+			const nonce = <?php echo wp_json_encode( wp_create_nonce( 'neximage_ajax_nonce' ) ); ?>;
+			const statusEl = document.getElementById('neximage-ajax-status');
+			const buttons = document.querySelectorAll('.neximage-ajax-btn');
+			const processAllBtn = document.getElementById('neximage-process-all');
+			const tabLinks = document.querySelectorAll('[data-nex-tab]');
+			const tabPanels = document.querySelectorAll('.neximage-tab-panel');
+			const settingsForm = document.getElementById('neximage-settings-form');
+			const settingsStatus = document.getElementById('neximage-settings-status');
+			let runningAll = false;
+
+			tabLinks.forEach(link => {
+				link.addEventListener('click', (e) => {
+					e.preventDefault();
+					const target = link.dataset.nexTab;
+					tabLinks.forEach(l => l.classList.toggle('nav-tab-active', l.dataset.nexTab === target));
+					tabPanels.forEach(p => {
+						p.style.display = p.id === 'neximage-tab-' + target ? '' : 'none';
+					});
+					const url = new URL(window.location.href);
+					url.searchParams.set('tab', target);
+					window.history.replaceState({}, '', url.toString());
+				});
+			});
+
+			if (settingsForm) {
+				settingsForm.addEventListener('submit', async (e) => {
+					e.preventDefault();
+					if (settingsStatus) {
+						settingsStatus.style.color = '#2271b1';
+						settingsStatus.textContent = 'Saving...';
+					}
+					const formData = new FormData(settingsForm);
+					formData.set('action', 'neximage_save_settings');
+					formData.set('nonce', nonce);
+					try {
+						const res = await fetch(ajaxurl, { method: 'POST', body: formData });
+						const json = await res.json();
+						if (!json.success) {
+							throw new Error((json.data && json.data.message) || 'Save failed');
+						}
+						if (settingsStatus) {
+							settingsStatus.style.color = '#00a32a';
+							settingsStatus.textContent = json.data.message;
+						}
+					} catch (err) {
+						if (settingsStatus) {
+							settingsStatus.style.color = '#d63638';
+							settingsStatus.textContent = err.message;
+						}
+					}
+				});
+			}
+
+			function setBusy(busy) {
+				buttons.forEach(btn => { btn.disabled = busy; });
+				if (processAllBtn && !runningAll) {
+					processAllBtn.disabled = busy;
+				}
+			}
+
+			function updateUI(data) {
+				if (data.counts) {
+					const proc = data.counts.processing ?? 0;
+					document.getElementById('neximage-q-pending').textContent = data.counts.pending ?? 0;
+					document.getElementById('neximage-q-processing').textContent = proc;
+					document.getElementById('neximage-q-completed').textContent = data.counts.completed ?? 0;
+					document.getElementById('neximage-q-failed').textContent = data.counts.failed ?? 0;
+					const jobEl = document.getElementById('neximage-job-running');
+					if (jobEl) {
+						jobEl.textContent = (proc > 0 || runningAll) ? 'Running' : 'Idle';
+						jobEl.style.color = (proc > 0 || runningAll) ? '#d63638' : '#00a32a';
+					}
+				}
+				if (Array.isArray(data.jobs)) {
+					const tbody = document.getElementById('neximage-jobs-tbody');
+					if (tbody) {
+						tbody.innerHTML = '';
+						if (data.jobs.length === 0) {
+							const tr = document.createElement('tr');
+							const td = document.createElement('td');
+							td.colSpan = 4;
+							td.textContent = 'No optimization jobs recorded yet.';
+							tr.appendChild(td);
+							tbody.appendChild(tr);
+						} else {
+							data.jobs.forEach(job => {
+								const tr = document.createElement('tr');
+								[ '#' + job.attachment_id + ' — ' + job.title, job.status.toUpperCase(), job.details, job.updated_at ].forEach(val => {
+									const td = document.createElement('td');
+									td.textContent = val;
+									tr.appendChild(td);
+								});
+								tbody.appendChild(tr);
+							});
+						}
+					}
+				}
+				if (typeof data.images_optimized !== 'undefined') {
+					document.getElementById('neximage-stat-optimized').textContent = data.images_optimized;
+				}
+				if (typeof data.saved_mb !== 'undefined') {
+					document.getElementById('neximage-stat-saved').textContent = data.saved_mb + ' MB';
+				}
+				if (data.message && statusEl) {
+					statusEl.textContent = data.message;
+				}
+			}
+
+			const refreshBtn = document.getElementById('neximage-refresh-status');
+			if (refreshBtn) {
+				refreshBtn.addEventListener('click', async () => {
+					const body = new URLSearchParams({ action: 'neximage_get_status', nonce: nonce });
+					const res = await fetch(ajaxurl, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString() });
+					const json = await res.json();
+					if (json.success) updateUI(json.data);
+				});
+			}
+
+			const clearCheck = document.getElementById('neximage-confirm-clear-backups');
+			const clearBtn = document.getElementById('neximage-clear-backups-btn');
+			const clearStatus = document.getElementById('neximage-clear-backups-status');
+			if (clearCheck && clearBtn) {
+				clearCheck.addEventListener('change', () => {
+					clearBtn.disabled = !clearCheck.checked;
+				});
+				clearBtn.addEventListener('click', async () => {
+					if (!clearCheck.checked) return;
+					if (!window.confirm('Are you 100% sure you want to permanently delete all original backup images? This cannot be undone.')) {
+						return;
+					}
+					clearBtn.disabled = true;
+					if (clearStatus) {
+						clearStatus.style.color = '#2271b1';
+						clearStatus.textContent = 'Deleting backups...';
+					}
+					try {
+						const body = new URLSearchParams({ action: 'neximage_clear_backups', nonce: nonce });
+						const res = await fetch(ajaxurl, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString() });
+						const json = await res.json();
+						if (!json.success) {
+							throw new Error((json.data && json.data.message) || 'Failed to clear backups');
+						}
+						if (clearStatus) {
+							clearStatus.style.color = '#00a32a';
+							clearStatus.textContent = json.data.message;
+						}
+						clearCheck.checked = false;
+					} catch (err) {
+						if (clearStatus) {
+							clearStatus.style.color = '#d63638';
+							clearStatus.textContent = err.message;
+						}
+						clearBtn.disabled = false;
+					}
+				});
+			}
+
+			async function sendAction(action) {
+				const body = new URLSearchParams({
+					action: 'neximage_bulk_action',
+					nonce: nonce,
+					neximage_action: action
+				});
+				const res = await fetch(ajaxurl, {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+					body: body.toString()
+				});
+				const json = await res.json();
+				if (!json.success) {
+					throw new Error((json.data && json.data.message) || 'Request failed');
+				}
+				updateUI(json.data);
+				return json.data;
+			}
+
+			buttons.forEach(btn => {
+				btn.addEventListener('click', async () => {
+					setBusy(true);
+					if (statusEl) statusEl.textContent = 'Processing...';
+					try {
+						await sendAction(btn.dataset.nexAction);
+					} catch (err) {
+						if (statusEl) statusEl.textContent = err.message;
+					} finally {
+						setBusy(false);
+					}
+				});
+			});
+
+			if (processAllBtn) {
+				processAllBtn.addEventListener('click', async () => {
+					if (runningAll) {
+						runningAll = false;
+						processAllBtn.textContent = 'Process All';
+						return;
+					}
+					runningAll = true;
+					processAllBtn.textContent = 'Stop';
+					setBusy(true);
+					try {
+						while (runningAll) {
+							const data = await sendAction('process_batch');
+							if (!data.counts || (data.counts.pending ?? 0) === 0 || (data.batch && data.batch.processed === 0)) {
+								break;
+							}
+						}
+					} catch (err) {
+						if (statusEl) statusEl.textContent = err.message;
+					} finally {
+						runningAll = false;
+						processAllBtn.textContent = 'Process All';
+						setBusy(false);
+					}
+				});
+			}
+		})();
+		</script>
+		<?php
+	}
+}
