@@ -160,12 +160,18 @@ class OptimizerService {
 			if ( ! empty( $options['webp_enabled'] ) && $caps['webp_supported'] ) {
 				if ( $engine->convert_to_webp( $path, $path . '.webp', (int) $options['webp_quality'] ) ) {
 					++$webp_count;
+					if ( function_exists( 'wp_cache_delete' ) ) {
+						wp_cache_delete( 'var_' . md5( wp_normalize_path( $path . '.webp' ) ), 'neximage' );
+					}
 				}
 			}
 
 			if ( ! empty( $options['avif_enabled'] ) && $caps['avif_supported'] ) {
 				if ( $engine->convert_to_avif( $path, $path . '.avif', (int) $options['avif_quality'] ) ) {
 					++$avif_count;
+					if ( function_exists( 'wp_cache_delete' ) ) {
+						wp_cache_delete( 'var_' . md5( wp_normalize_path( $path . '.avif' ) ), 'neximage' );
+					}
 				}
 			}
 		}

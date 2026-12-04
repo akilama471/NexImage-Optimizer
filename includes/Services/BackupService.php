@@ -169,6 +169,9 @@ class BackupService {
 			if ( file_exists( $variant ) ) {
 				@unlink( $variant );
 			}
+			if ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( 'var_' . md5( wp_normalize_path( $variant ) ), 'neximage' );
+			}
 		}
 	}
 }

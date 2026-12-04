@@ -136,6 +136,18 @@ class DeliveryManager {
 		$relative = substr( $variant_url, strlen( $baseurl ) );
 		$path     = wp_normalize_path( $basedir . $relative );
 
+		$driver = (string) Settings::get( 'object_cache_driver', 'auto' );
+		if ( 'disabled' !== $driver && function_exists( 'wp_cache_get' ) ) {
+			$cache_key = 'var_' . md5( $path );
+			$cached    = wp_cache_get( $cache_key, 'neximage' );
+			if ( false !== $cached ) {
+				return '1' === $cached;
+			}
+			$exists = file_exists( $path );
+			wp_cache_set( $cache_key, $exists ? '1' : '0', 'neximage', 3600 );
+			return $exists;
+		}
+
 		return file_exists( $path );
 	}
 }

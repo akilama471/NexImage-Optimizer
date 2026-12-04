@@ -50,13 +50,18 @@ class CustomFolderService {
 		$saved_bytes = 0;
 
 		foreach ( $folders as $rel ) {
-			$clean_rel = ltrim( wp_normalize_path( $rel ), '/' );
-			$dir_path  = wp_normalize_path( $content_dir . $clean_rel );
+			$clean_rel    = ltrim( wp_normalize_path( $rel ), '/' );
+			$real_content = realpath( WP_CONTENT_DIR );
+			$real_dir     = realpath( $content_dir . $clean_rel );
 
-			// Restrict to WP_CONTENT_DIR for safety.
-			if ( ! str_starts_with( $dir_path, $content_dir ) || ! is_dir( $dir_path ) ) {
+			// Restrict to WP_CONTENT_DIR using realpath() to prevent ../ traversal.
+			if ( false === $real_content || false === $real_dir || ! is_dir( $real_dir ) ) {
 				continue;
 			}
+			if ( ! str_starts_with( wp_normalize_path( $real_dir ), wp_normalize_path( $real_content ) ) ) {
+				continue;
+			}
+			$dir_path = $real_dir;
 
 			$iterator = new \RecursiveIteratorIterator(
 				new \RecursiveDirectoryIterator( $dir_path, \FilesystemIterator::SKIP_DOTS )

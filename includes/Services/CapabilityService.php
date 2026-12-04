@@ -143,4 +143,26 @@ class CapabilityService {
 
 		return $conflicts;
 	}
+
+	/**
+	 * Detect Redis, Memcached, and WordPress external object cache availability.
+	 *
+	 * @return array{redis: bool, memcached: bool, wp_ext_cache: bool}
+	 */
+	public function get_cache_capabilities(): array {
+		return array(
+			'redis'        => extension_loaded( 'redis' ) && class_exists( '\Redis' ),
+			'memcached'    => ( extension_loaded( 'memcached' ) && class_exists( '\Memcached' ) ) || ( extension_loaded( 'memcache' ) && class_exists( '\Memcache' ) ),
+			'wp_ext_cache' => function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache(),
+		);
+	}
+
+	/**
+	 * Check whether WooCommerce is active.
+	 *
+	 * @return bool
+	 */
+	public function is_woocommerce_active(): bool {
+		return class_exists( 'WooCommerce' );
+	}
 }

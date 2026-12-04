@@ -45,6 +45,7 @@ class Settings {
 			'custom_folders'             => '',
 			'scheduled_bulk_enabled'     => true,
 			'cron_interval'              => 'hourly',
+			'object_cache_driver'        => 'auto', // auto | redis | memcached | disabled
 			'batch_size'                 => 5,
 			'max_retries'                => 3,
 			'delete_backups_on_uninstall'=> false,

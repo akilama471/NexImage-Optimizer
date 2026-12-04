@@ -117,6 +117,11 @@ class SettingsPage {
 			$cron_interval = 'hourly';
 		}
 
+		$cache_driver = sanitize_text_field( (string) ( $input['object_cache_driver'] ?? $defaults['object_cache_driver'] ) );
+		if ( ! in_array( $cache_driver, array( 'auto', 'redis', 'memcached', 'disabled' ), true ) ) {
+			$cache_driver = 'auto';
+		}
+
 		return array(
 			'compression_mode'            => $mode,
 			'jpeg_quality'                => max( 1, min( 100, absint( $input['jpeg_quality'] ?? $defaults['jpeg_quality'] ) ) ),
@@ -139,6 +144,7 @@ class SettingsPage {
 			'custom_folders'              => sanitize_textarea_field( (string) ( $input['custom_folders'] ?? '' ) ),
 			'scheduled_bulk_enabled'      => ! empty( $input['scheduled_bulk_enabled'] ),
 			'cron_interval'               => $cron_interval,
+			'object_cache_driver'         => $cache_driver,
 			'batch_size'                  => max( 1, min( 50, absint( $input['batch_size'] ?? $defaults['batch_size'] ) ) ),
 			'max_retries'                 => max( 1, min( 10, absint( $input['max_retries'] ?? $defaults['max_retries'] ) ) ),
 			'delete_backups_on_uninstall' => ! empty( $input['delete_backups_on_uninstall'] ),
@@ -333,6 +339,8 @@ class SettingsPage {
 
 		$settings   = Settings::all();
 		$caps       = $this->plugin->capabilities->get_capabilities();
+		$cache_caps = $this->plugin->capabilities->get_cache_capabilities();
+		$woo_active = $this->plugin->capabilities->is_woocommerce_active();
 		$conflicts  = $this->plugin->capabilities->get_conflicting_plugins();
 		$totals     = $this->plugin->stats->get_totals();
 		$counts     = $this->plugin->queue->get_counts();
@@ -398,7 +406,9 @@ class SettingsPage {
 						<button type="button" data-nex-action="scan" class="button neximage-ajax-btn"><?php esc_html_e( 'Scan Media', 'neximage-optimizer' ); ?></button>
 						<button type="button" data-nex-action="process_batch" class="button button-primary neximage-ajax-btn"><?php esc_html_e( 'Process Batch', 'neximage-optimizer' ); ?></button>
 						<button type="button" id="neximage-process-all" class="button button-secondary"><?php esc_html_e( 'Process All', 'neximage-optimizer' ); ?></button>
-						<button type="button" id="neximage-process-woo" class="button button-secondary"><?php esc_html_e( 'Process WooCommerce All', 'neximage-optimizer' ); ?></button>
+						<?php if ( $woo_active ) : ?>
+							<button type="button" id="neximage-process-woo" class="button button-secondary"><?php esc_html_e( 'Process WooCommerce All', 'neximage-optimizer' ); ?></button>
+						<?php endif; ?>
 						<button type="button" data-nex-action="retry_failed" class="button neximage-ajax-btn"><?php esc_html_e( 'Retry Failed', 'neximage-optimizer' ); ?></button>
 						<button type="button" data-nex-action="optimize_custom_folders" class="button neximage-ajax-btn"><?php esc_html_e( 'Optimize Custom Folders', 'neximage-optimizer' ); ?></button>
 						<button type="button" data-nex-action="clean_orphans" class="button neximage-ajax-btn"><?php esc_html_e( 'Clean Orphaned Files', 'neximage-optimizer' ); ?></button>
@@ -481,7 +491,9 @@ class SettingsPage {
 						<th scope="row"><?php esc_html_e( 'Optimization Options', 'neximage-optimizer' ); ?></th>
 						<td>
 							<label><input type="checkbox" name="neximage_settings[auto_optimize]" value="1" <?php checked( ! empty( $settings['auto_optimize'] ) ); ?>> <?php esc_html_e( 'Auto-optimize new uploads', 'neximage-optimizer' ); ?></label><br>
-							<label><input type="checkbox" name="neximage_settings[woocommerce_only]" value="1" <?php checked( ! empty( $settings['woocommerce_only'] ) ); ?>> <?php esc_html_e( 'Optimize WooCommerce Product Images Only', 'neximage-optimizer' ); ?></label><br>
+							<?php if ( $woo_active ) : ?>
+								<label><input type="checkbox" name="neximage_settings[woocommerce_only]" value="1" <?php checked( ! empty( $settings['woocommerce_only'] ) ); ?>> <?php esc_html_e( 'Optimize WooCommerce Product Images Only', 'neximage-optimizer' ); ?></label><br>
+							<?php endif; ?>
 							<label><input type="checkbox" name="neximage_settings[optimize_thumbnails]" value="1" <?php checked( ! empty( $settings['optimize_thumbnails'] ) ); ?>> <?php esc_html_e( 'Optimize all WordPress thumbnail sizes', 'neximage-optimizer' ); ?></label><br>
 							<label><input type="checkbox" name="neximage_settings[backup_enabled]" value="1" <?php checked( ! empty( $settings['backup_enabled'] ) ); ?>> <?php esc_html_e( 'Backup original images before optimization', 'neximage-optimizer' ); ?></label><br>
 							<label><input type="checkbox" name="neximage_settings[strip_metadata]" value="1" <?php checked( ! empty( $settings['strip_metadata'] ) ); ?>> <?php esc_html_e( 'Strip EXIF metadata (preserve orientation)', 'neximage-optimizer' ); ?></label><br>
@@ -515,6 +527,30 @@ class SettingsPage {
 								<option value="daily" <?php selected( $settings['cron_interval'], 'daily' ); ?>><?php esc_html_e( 'Daily', 'neximage-optimizer' ); ?></option>
 							</select>
 							<p class="description"><?php esc_html_e( 'How often WP-Cron processes pending queue images in the background.', 'neximage-optimizer' ); ?></p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Object Cache (Redis / Memcached)', 'neximage-optimizer' ); ?></th>
+						<td>
+							<select name="neximage_settings[object_cache_driver]">
+								<option value="auto" <?php selected( $settings['object_cache_driver'], 'auto' ); ?>><?php esc_html_e( 'Auto-Detect (Recommended)', 'neximage-optimizer' ); ?></option>
+								<option value="redis" <?php selected( $settings['object_cache_driver'], 'redis' ); ?> <?php disabled( ! $cache_caps['redis'] ); ?>><?php esc_html_e( 'Redis', 'neximage-optimizer' ); ?></option>
+								<option value="memcached" <?php selected( $settings['object_cache_driver'], 'memcached' ); ?> <?php disabled( ! $cache_caps['memcached'] ); ?>><?php esc_html_e( 'Memcached', 'neximage-optimizer' ); ?></option>
+								<option value="disabled" <?php selected( $settings['object_cache_driver'], 'disabled' ); ?>><?php esc_html_e( 'Disabled', 'neximage-optimizer' ); ?></option>
+							</select>
+							<p class="description">
+								<?php
+								echo esc_html(
+									sprintf(
+										/* translators: 1: Redis status, 2: Memcached status, 3: WP ext cache status */
+										__( 'Detected — Redis: %1$s | Memcached: %2$s | WP Persistent Cache: %3$s', 'neximage-optimizer' ),
+										$cache_caps['redis'] ? __( 'Yes', 'neximage-optimizer' ) : __( 'No', 'neximage-optimizer' ),
+										$cache_caps['memcached'] ? __( 'Yes', 'neximage-optimizer' ) : __( 'No', 'neximage-optimizer' ),
+										$cache_caps['wp_ext_cache'] ? __( 'Active', 'neximage-optimizer' ) : __( 'Inactive', 'neximage-optimizer' )
+									)
+								);
+								?>
+							</p>
 						</td>
 					</tr>
 					<tr>
