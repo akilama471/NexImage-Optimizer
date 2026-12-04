@@ -31,6 +31,7 @@ class Settings {
 			'avif_enabled'               => true,
 			'avif_quality'               => 68,
 			'auto_optimize'              => true,
+			'woocommerce_only'           => false,
 			'optimize_thumbnails'        => true,
 			'resize_enabled'             => true,
 			'max_width'                  => 2560,

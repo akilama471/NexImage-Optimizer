@@ -167,6 +167,13 @@ class Plugin {
 	 */
 	public function handle_upload_metadata( array $metadata, int $attachment_id ): array {
 		if ( wp_attachment_is_image( $attachment_id ) ) {
+			if ( Settings::get( 'woocommerce_only', false ) ) {
+				$parent_id   = (int) wp_get_post_parent_id( $attachment_id );
+				$parent_type = $parent_id ? get_post_type( $parent_id ) : '';
+				if ( ! in_array( $parent_type, array( 'product', 'product_variation' ), true ) ) {
+					return $metadata;
+				}
+			}
 			$this->optimizer->optimize_attachment( $attachment_id );
 		}
 		return $metadata;

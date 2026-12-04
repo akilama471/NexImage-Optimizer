@@ -70,24 +70,41 @@ class QueueWorker {
 	/**
 	 * Scan Media Library and enqueue unoptimized image attachments.
 	 *
+	 * @param bool $force_woo_only Force WooCommerce product images only.
 	 * @return int Number of attachments enqueued.
 	 */
-	public function enqueue_unoptimized(): int {
-		$query = new \WP_Query(
-			array(
-				'post_type'      => 'attachment',
-				'post_mime_type' => 'image',
-				'post_status'    => 'inherit',
-				'posts_per_page' => 500,
-				'fields'         => 'ids',
-				'meta_query'     => array(
-					array(
-						'key'     => '_neximage_status',
-						'compare' => 'NOT EXISTS',
-					),
+	public function enqueue_unoptimized( bool $force_woo_only = false ): int {
+		$woo_only = $force_woo_only || (bool) Settings::get( 'woocommerce_only', false );
+		$args     = array(
+			'post_type'      => 'attachment',
+			'post_mime_type' => 'image',
+			'post_status'    => 'inherit',
+			'posts_per_page' => 500,
+			'fields'         => 'ids',
+			'meta_query'     => array(
+				array(
+					'key'     => '_neximage_status',
+					'compare' => 'NOT EXISTS',
 				),
-			)
+			),
 		);
+
+		if ( $woo_only ) {
+			$product_ids = get_posts(
+				array(
+					'post_type'      => array( 'product', 'product_variation' ),
+					'post_status'    => 'any',
+					'posts_per_page' => -1,
+					'fields'         => 'ids',
+				)
+			);
+			if ( empty( $product_ids ) ) {
+				return 0;
+			}
+			$args['post_parent__in'] = $product_ids;
+		}
+
+		$query = new \WP_Query( $args );
 
 		$count = 0;
 		foreach ( $query->posts as $attachment_id ) {

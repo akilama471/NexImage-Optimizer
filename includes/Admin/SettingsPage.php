@@ -125,6 +125,7 @@ class SettingsPage {
 			'avif_enabled'                => ! empty( $input['avif_enabled'] ),
 			'avif_quality'                => max( 1, min( 100, absint( $input['avif_quality'] ?? $defaults['avif_quality'] ) ) ),
 			'auto_optimize'               => ! empty( $input['auto_optimize'] ),
+			'woocommerce_only'            => ! empty( $input['woocommerce_only'] ),
 			'optimize_thumbnails'         => ! empty( $input['optimize_thumbnails'] ),
 			'resize_enabled'              => ! empty( $input['resize_enabled'] ),
 			'max_width'                   => max( 100, absint( $input['max_width'] ?? $defaults['max_width'] ) ),
@@ -189,6 +190,13 @@ class SettingsPage {
 			$message  = sprintf(
 				/* translators: %d: number of enqueued images */
 				__( 'Scanned Media Library: %d image(s) queued.', 'neximage-optimizer' ),
+				$enqueued
+			);
+		} elseif ( 'scan_woo' === $action ) {
+			$enqueued = $this->plugin->worker->enqueue_unoptimized( true );
+			$message  = sprintf(
+				/* translators: %d: number of enqueued images */
+				__( 'Scanned WooCommerce Products: %d image(s) queued.', 'neximage-optimizer' ),
 				$enqueued
 			);
 		} elseif ( 'process_batch' === $action ) {
@@ -390,6 +398,7 @@ class SettingsPage {
 						<button type="button" data-nex-action="scan" class="button neximage-ajax-btn"><?php esc_html_e( 'Scan Media', 'neximage-optimizer' ); ?></button>
 						<button type="button" data-nex-action="process_batch" class="button button-primary neximage-ajax-btn"><?php esc_html_e( 'Process Batch', 'neximage-optimizer' ); ?></button>
 						<button type="button" id="neximage-process-all" class="button button-secondary"><?php esc_html_e( 'Process All', 'neximage-optimizer' ); ?></button>
+						<button type="button" id="neximage-process-woo" class="button button-secondary"><?php esc_html_e( 'Process WooCommerce All', 'neximage-optimizer' ); ?></button>
 						<button type="button" data-nex-action="retry_failed" class="button neximage-ajax-btn"><?php esc_html_e( 'Retry Failed', 'neximage-optimizer' ); ?></button>
 						<button type="button" data-nex-action="optimize_custom_folders" class="button neximage-ajax-btn"><?php esc_html_e( 'Optimize Custom Folders', 'neximage-optimizer' ); ?></button>
 						<button type="button" data-nex-action="clean_orphans" class="button neximage-ajax-btn"><?php esc_html_e( 'Clean Orphaned Files', 'neximage-optimizer' ); ?></button>
@@ -472,6 +481,7 @@ class SettingsPage {
 						<th scope="row"><?php esc_html_e( 'Optimization Options', 'neximage-optimizer' ); ?></th>
 						<td>
 							<label><input type="checkbox" name="neximage_settings[auto_optimize]" value="1" <?php checked( ! empty( $settings['auto_optimize'] ) ); ?>> <?php esc_html_e( 'Auto-optimize new uploads', 'neximage-optimizer' ); ?></label><br>
+							<label><input type="checkbox" name="neximage_settings[woocommerce_only]" value="1" <?php checked( ! empty( $settings['woocommerce_only'] ) ); ?>> <?php esc_html_e( 'Optimize WooCommerce Product Images Only', 'neximage-optimizer' ); ?></label><br>
 							<label><input type="checkbox" name="neximage_settings[optimize_thumbnails]" value="1" <?php checked( ! empty( $settings['optimize_thumbnails'] ) ); ?>> <?php esc_html_e( 'Optimize all WordPress thumbnail sizes', 'neximage-optimizer' ); ?></label><br>
 							<label><input type="checkbox" name="neximage_settings[backup_enabled]" value="1" <?php checked( ! empty( $settings['backup_enabled'] ) ); ?>> <?php esc_html_e( 'Backup original images before optimization', 'neximage-optimizer' ); ?></label><br>
 							<label><input type="checkbox" name="neximage_settings[strip_metadata]" value="1" <?php checked( ! empty( $settings['strip_metadata'] ) ); ?>> <?php esc_html_e( 'Strip EXIF metadata (preserve orientation)', 'neximage-optimizer' ); ?></label><br>
@@ -557,6 +567,7 @@ class SettingsPage {
 			const statusEl = document.getElementById('neximage-ajax-status');
 			const buttons = document.querySelectorAll('.neximage-ajax-btn');
 			const processAllBtn = document.getElementById('neximage-process-all');
+			const processWooBtn = document.getElementById('neximage-process-woo');
 			const tabLinks = document.querySelectorAll('[data-nex-tab]');
 			const tabPanels = document.querySelectorAll('.neximage-tab-panel');
 			const settingsForm = document.getElementById('neximage-settings-form');
@@ -765,6 +776,34 @@ class SettingsPage {
 					} finally {
 						runningAll = false;
 						processAllBtn.textContent = 'Process All';
+						setBusy(false);
+					}
+				});
+			}
+
+			if (processWooBtn) {
+				processWooBtn.addEventListener('click', async () => {
+					if (runningAll) {
+						runningAll = false;
+						processWooBtn.textContent = 'Process WooCommerce All';
+						return;
+					}
+					runningAll = true;
+					processWooBtn.textContent = 'Stop';
+					setBusy(true);
+					try {
+						await sendAction('scan_woo');
+						while (runningAll) {
+							const data = await sendAction('process_batch');
+							if (!data.counts || (data.counts.pending ?? 0) === 0 || (data.batch && data.batch.processed === 0)) {
+								break;
+							}
+						}
+					} catch (err) {
+						if (statusEl) statusEl.textContent = err.message;
+					} finally {
+						runningAll = false;
+						processWooBtn.textContent = 'Process WooCommerce All';
 						setBusy(false);
 					}
 				});
