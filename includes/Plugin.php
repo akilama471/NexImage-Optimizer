@@ -133,6 +133,35 @@ class Plugin {
 			esc_html__( 'Dashboard', 'neximage-optimizer' )
 		);
 		array_unshift( $links, $dashboard_link );
+
+		$social_links = array(
+			array(
+				'url'   => 'https://www.facebook.com/nextgenware/',
+				'icon'  => 'dashicons-facebook',
+				'label' => __( 'NextGenware on Facebook', 'neximage-optimizer' ),
+			),
+			array(
+				'url'   => 'https://lk.linkedin.com/company/nextgenware',
+				'icon'  => 'dashicons-linkedin',
+				'label' => __( 'NextGenware on LinkedIn', 'neximage-optimizer' ),
+			),
+			array(
+				'url'   => 'https://www.nextgenware.lk/products/wp-plugins',
+				'icon'  => 'dashicons-admin-site-alt3',
+				'label' => __( 'NextGenware WP Plugins', 'neximage-optimizer' ),
+			),
+		);
+
+		foreach ( $social_links as $item ) {
+			$links[] = sprintf(
+				'<a href="%s" target="_blank" rel="noopener noreferrer" title="%s" aria-label="%s"><span class="dashicons %s" style="font-size:16px;width:16px;height:16px;vertical-align:text-bottom;"></span></a>',
+				esc_url( $item['url'] ),
+				esc_attr( $item['label'] ),
+				esc_attr( $item['label'] ),
+				esc_attr( $item['icon'] )
+			);
+		}
+
 		return $links;
 	}
 
