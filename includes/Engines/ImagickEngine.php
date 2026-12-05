@@ -97,7 +97,7 @@ class ImagickEngine implements EngineInterface {
 			return $this->replace_if_smaller( $file_path, $tmp_path );
 		} catch ( \Throwable ) {
 			if ( file_exists( $tmp_path ) ) {
-				@unlink( $tmp_path );
+				wp_delete_file( $tmp_path );
 			}
 			return false;
 		}
@@ -146,14 +146,14 @@ class ImagickEngine implements EngineInterface {
 			$imagick->destroy();
 
 			if ( ! file_exists( $tmp_path ) || filesize( $tmp_path ) >= filesize( $source_path ) ) {
-				@unlink( $tmp_path );
+				wp_delete_file( $tmp_path );
 				return false;
 			}
 
-			return @rename( $tmp_path, $target_path );
+			return $this->move_file( $tmp_path, $target_path );
 		} catch ( \Throwable ) {
 			if ( file_exists( $tmp_path ) ) {
-				@unlink( $tmp_path );
+				wp_delete_file( $tmp_path );
 			}
 			return false;
 		}
@@ -171,9 +171,26 @@ class ImagickEngine implements EngineInterface {
 			return false;
 		}
 		if ( filesize( $tmp_path ) < filesize( $original ) ) {
-			return @rename( $tmp_path, $original );
+			return $this->move_file( $tmp_path, $original );
 		}
-		@unlink( $tmp_path );
+		wp_delete_file( $tmp_path );
 		return true;
+	}
+
+	/**
+	 * Move/rename file using WP_Filesystem.
+	 *
+	 * @param string $source      Source path.
+	 * @param string $destination Destination path.
+	 * @return bool
+	 */
+	private function move_file( string $source, string $destination ): bool {
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		WP_Filesystem();
+		global $wp_filesystem;
+		if ( $wp_filesystem ) {
+			return (bool) $wp_filesystem->move( $source, $destination, true );
+		}
+		return false;
 	}
 }

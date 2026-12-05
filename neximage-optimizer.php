@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name:       NexImage Optimizer
- * Plugin URI:        https://www.nextgenware.lk
+ * Plugin URI:        https://github.com/Nextgenware-Software-Solution/NexImage-Optimizer
  * Description:       100% free, self-hosted WordPress image optimization plugin. Optimizes Media Library images to WebP & AVIF locally with backup/restore, bulk queue processing, and native responsive delivery.
  * Version:           1.0.0
  * Requires at least: 6.2

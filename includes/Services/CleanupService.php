@@ -70,8 +70,11 @@ class CleanupService {
 			$path = $file_info->getPathname();
 			if ( str_ends_with( $path, '.webp' ) || str_ends_with( $path, '.avif' ) ) {
 				$source = substr( $path, 0, -5 );
-				if ( ! file_exists( $source ) && @unlink( $path ) ) {
-					++$removed;
+				if ( ! file_exists( $source ) ) {
+					wp_delete_file( $path );
+					if ( ! file_exists( $path ) ) {
+						++$removed;
+					}
 				}
 			}
 		}
@@ -89,13 +92,13 @@ class CleanupService {
 		foreach ( array( '.webp', '.avif' ) as $ext ) {
 			$variant = $file_path . $ext;
 			if ( file_exists( $variant ) ) {
-				@unlink( $variant );
+				wp_delete_file( $variant );
 			}
 		}
 
 		$backup = $this->backups->get_backup_path( $file_path );
 		if ( file_exists( $backup ) ) {
-			@unlink( $backup );
+			wp_delete_file( $backup );
 		}
 	}
 }

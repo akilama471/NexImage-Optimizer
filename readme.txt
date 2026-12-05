@@ -1,5 +1,5 @@
 === NexImage Optimizer ===
-Contributors: nextgenware, akilama471
+Contributors: kilerzack, nextgenware
 Tags: image optimization, webp, avif, compression, media library
 Requires at least: 6.2
 Tested up to: 7.1

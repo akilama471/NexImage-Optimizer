@@ -79,8 +79,12 @@ class BackupService {
 			return false;
 		}
 
-		if ( ! @rename( $tmp, $backup_path ) ) {
-			@unlink( $tmp );
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		WP_Filesystem();
+		global $wp_filesystem;
+
+		if ( ! $wp_filesystem || ! $wp_filesystem->move( $tmp, $backup_path, true ) ) {
+			wp_delete_file( $tmp );
 			return false;
 		}
 
@@ -104,7 +108,7 @@ class BackupService {
 
 		if ( file_exists( $backup_main ) ) {
 			if ( @copy( $backup_main, $file ) ) {
-				@unlink( $backup_main );
+				wp_delete_file( $backup_main );
 				$restored_any = true;
 			}
 		}
@@ -122,7 +126,7 @@ class BackupService {
 				$thumb_path   = $dir . $size_data['file'];
 				$thumb_backup = $this->get_backup_path( $thumb_path );
 				if ( file_exists( $thumb_backup ) && @copy( $thumb_backup, $thumb_path ) ) {
-					@unlink( $thumb_backup );
+					wp_delete_file( $thumb_backup );
 					$restored_any = true;
 				}
 				$this->remove_modern_variants( $thumb_path );
@@ -167,7 +171,7 @@ class BackupService {
 		foreach ( array( '.webp', '.avif' ) as $ext ) {
 			$variant = $file_path . $ext;
 			if ( file_exists( $variant ) ) {
-				@unlink( $variant );
+				wp_delete_file( $variant );
 			}
 			if ( function_exists( 'wp_cache_delete' ) ) {
 				wp_cache_delete( 'var_' . md5( wp_normalize_path( $variant ) ), 'neximage' );

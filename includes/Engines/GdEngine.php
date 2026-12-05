@@ -92,16 +92,16 @@ class GdEngine implements EngineInterface {
 
 		if ( ! $saved || ! file_exists( $tmp_path ) ) {
 			if ( file_exists( $tmp_path ) ) {
-				@unlink( $tmp_path );
+				wp_delete_file( $tmp_path );
 			}
 			return false;
 		}
 
 		if ( filesize( $tmp_path ) < filesize( $file_path ) ) {
-			return @rename( $tmp_path, $file_path );
+			return $this->move_file( $tmp_path, $file_path );
 		}
 
-		@unlink( $tmp_path );
+		wp_delete_file( $tmp_path );
 		return true;
 	}
 
@@ -168,12 +168,12 @@ class GdEngine implements EngineInterface {
 
 		if ( ! $ok || ! file_exists( $tmp_path ) || filesize( $tmp_path ) >= filesize( $source_path ) ) {
 			if ( file_exists( $tmp_path ) ) {
-				@unlink( $tmp_path );
+				wp_delete_file( $tmp_path );
 			}
 			return false;
 		}
 
-		return @rename( $tmp_path, $target_path );
+		return $this->move_file( $tmp_path, $target_path );
 	}
 
 	/**
@@ -244,16 +244,33 @@ class GdEngine implements EngineInterface {
 	 * @return bool
 	 */
 	private function is_animated_gif( string $file_path ): bool {
-		$fh = @fopen( $file_path, 'rb' );
-		if ( ! $fh ) {
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		WP_Filesystem();
+		global $wp_filesystem;
+		if ( ! $wp_filesystem ) {
 			return false;
 		}
-		$count = 0;
-		while ( ! feof( $fh ) && $count < 2 ) {
-			$chunk  = fread( $fh, 1024 * 100 );
-			$count += preg_match_all( '#\x00\x21\xF9\x04.{4}\x00(\x2C|\x21)#s', (string) $chunk );
+		$contents = $wp_filesystem->get_contents( $file_path );
+		if ( false === $contents ) {
+			return false;
 		}
-		fclose( $fh );
-		return $count > 1;
+		return preg_match_all( '#\x00\x21\xF9\x04.{4}\x00(\x2C|\x21)#s', $contents ) > 1;
+	}
+
+	/**
+	 * Move/rename file using WP_Filesystem.
+	 *
+	 * @param string $source      Source path.
+	 * @param string $destination Destination path.
+	 * @return bool
+	 */
+	private function move_file( string $source, string $destination ): bool {
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		WP_Filesystem();
+		global $wp_filesystem;
+		if ( $wp_filesystem ) {
+			return (bool) $wp_filesystem->move( $source, $destination, true );
+		}
+		return false;
 	}
 }
