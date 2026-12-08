@@ -1,5 +1,5 @@
 === NexImage Optimizer ===
-Contributors: kilerzack, nextgenware
+Contributors: akilama471, nextgenware
 Tags: image optimization, webp, avif, compression, media library
 Requires at least: 6.2
 Tested up to: 7.1
@@ -12,7 +12,16 @@ License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
 == Description ==
 
-**NexImage Optimizer** by [NextGenware](https://www.nextgenware.lk) is a 100% free, self-hosted WordPress image optimization plugin. All image processing happens directly on your own server—with no CDN, no cloud service, no external APIs, and no subscriptions.
+**NexImage Optimizer** by [NextGenware](https://www.nextgenware.lk) (developed by [H.G Akila Madhushanka](https://akilama471.github.io)) is a 100% free, open-source, self-hosted WordPress image optimization plugin.
+
+**Why This Plugin Exists:** Built to give everyone the full power of premium/pro image optimization plugins completely free and open-source—with no paid subscriptions, no CDN/cloud lock-in, and no external APIs. All image processing happens directly on your own WordPress server.
+
+= Developer & Author Details =
+
+* **Developer:** H.G Akila Madhushanka
+* **Portfolio:** https://akilama471.github.io
+* **Email:** developer.akila5@gmail.com
+* **Organization:** NextGenware (https://www.nextgenware.lk)
 
 = Key Features =
 
