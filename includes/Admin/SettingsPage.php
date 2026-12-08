@@ -346,7 +346,7 @@ class SettingsPage {
 		$counts     = $this->plugin->queue->get_counts();
 		$saved_mb   = round( ( $totals['saved_bytes'] ?? 0 ) / 1048576, 2 );
 		$active_tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'bulk';
-		if ( ! in_array( $active_tab, array( 'bulk', 'settings' ), true ) ) {
+		if ( ! in_array( $active_tab, array( 'bulk', 'settings', 'about' ), true ) ) {
 			$active_tab = 'bulk';
 		}
 		?>
@@ -370,6 +370,9 @@ class SettingsPage {
 				</a>
 				<a href="#settings" data-nex-tab="settings" class="nav-tab <?php echo 'settings' === $active_tab ? 'nav-tab-active' : ''; ?>">
 					<?php esc_html_e( 'Configuration', 'neximage-optimizer' ); ?>
+				</a>
+				<a href="#about" data-nex-tab="about" class="nav-tab <?php echo 'about' === $active_tab ? 'nav-tab-active' : ''; ?>">
+					<?php esc_html_e( 'About', 'neximage-optimizer' ); ?>
 				</a>
 			</nav>
 
@@ -595,6 +598,38 @@ class SettingsPage {
 				</button>
 				<span id="neximage-clear-backups-status" style="margin-left:12px;font-weight:600;"></span>
 			</div>
+			</div>
+
+			<div id="neximage-tab-about" class="neximage-tab-panel" style="<?php echo 'about' === $active_tab ? '' : 'display:none;'; ?>">
+				<div class="card" style="padding:16px 20px;max-width:720px;">
+					<h2 style="margin-top:0;"><?php esc_html_e( 'About NexImage Optimizer', 'neximage-optimizer' ); ?></h2>
+					<table class="form-table" role="presentation">
+						<tr>
+							<th scope="row"><?php esc_html_e( 'Plugin Name', 'neximage-optimizer' ); ?></th>
+							<td><strong><?php esc_html_e( 'NexImage Optimizer', 'neximage-optimizer' ); ?></strong></td>
+						</tr>
+						<tr>
+							<th scope="row"><?php esc_html_e( 'Version', 'neximage-optimizer' ); ?></th>
+							<td><?php echo esc_html( NEXIMAGE_VERSION ); ?></td>
+						</tr>
+						<tr>
+							<th scope="row"><?php esc_html_e( 'Developer Name', 'neximage-optimizer' ); ?></th>
+							<td>H.G Akila Madhushanka</td>
+						</tr>
+						<tr>
+							<th scope="row"><?php esc_html_e( 'Developer Portfolio', 'neximage-optimizer' ); ?></th>
+							<td><a href="<?php echo esc_url( 'https://akilama471.github.io' ); ?>" target="_blank" rel="noopener noreferrer">akilama471.github.io</a></td>
+						</tr>
+						<tr>
+							<th scope="row"><?php esc_html_e( 'Developer Email', 'neximage-optimizer' ); ?></th>
+							<td><a href="<?php echo esc_url( 'mailto:developer.akila5@gmail.com' ); ?>">developer.akila5@gmail.com</a></td>
+						</tr>
+						<tr>
+							<th scope="row"><?php esc_html_e( 'Why This Plugin Was Created', 'neximage-optimizer' ); ?></th>
+							<td><?php esc_html_e( 'I wanted to create a 100% free and open-source plugin that gives everyone the features of premium/pro image optimization plugins—without paid subscriptions, cloud lock-in, or external APIs.', 'neximage-optimizer' ); ?></td>
+						</tr>
+					</table>
+				</div>
 			</div>
 		</div>
 		<script>
