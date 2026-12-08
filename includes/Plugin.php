@@ -19,6 +19,7 @@ use NexImage\Services\BackupService;
 use NexImage\Services\CapabilityService;
 use NexImage\Services\CleanupService;
 use NexImage\Services\CustomFolderService;
+use NexImage\Services\FilenameShortenerService;
 use NexImage\Services\OptimizerService;
 use NexImage\Services\Settings;
 use NexImage\Services\StatsService;
@@ -112,6 +113,7 @@ class Plugin {
 		}
 
 		( new DeliveryManager() )->register();
+		( new FilenameShortenerService() )->register();
 
 		if ( is_admin() ) {
 			( new SettingsPage( $this ) )->register();

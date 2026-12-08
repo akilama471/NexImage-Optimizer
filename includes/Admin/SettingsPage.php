@@ -137,6 +137,8 @@ class SettingsPage {
 			'max_height'                  => max( 100, absint( $input['max_height'] ?? $defaults['max_height'] ) ),
 			'strip_metadata'              => ! empty( $input['strip_metadata'] ),
 			'preserve_animated_gif'       => ! empty( $input['preserve_animated_gif'] ),
+			'shorten_filenames'           => ! empty( $input['shorten_filenames'] ),
+			'max_filename_length'         => max( 20, min( 150, absint( $input['max_filename_length'] ?? $defaults['max_filename_length'] ) ) ),
 			'backup_enabled'              => ! empty( $input['backup_enabled'] ),
 			'delivery_method'             => $delivery,
 			'excluded_directories'        => sanitize_textarea_field( (string) ( $input['excluded_directories'] ?? '' ) ),
@@ -193,11 +195,21 @@ class SettingsPage {
 
 		if ( 'scan' === $action ) {
 			$enqueued = $this->plugin->worker->enqueue_unoptimized();
-			$message  = sprintf(
-				/* translators: %d: number of enqueued images */
-				__( 'Scanned Media Library: %d image(s) queued.', 'neximage-optimizer' ),
-				$enqueued
-			);
+			if ( $this->plugin->capabilities->is_woocommerce_active() ) {
+				$woo_pending = $this->plugin->worker->count_unoptimized_woo();
+				$message     = sprintf(
+					/* translators: 1: total enqueued, 2: WooCommerce pending */
+					__( 'Scanned Media Library: %1$d image(s) queued (%2$d WooCommerce product image(s) pending).', 'neximage-optimizer' ),
+					$enqueued,
+					$woo_pending
+				);
+			} else {
+				$message = sprintf(
+					/* translators: %d: number of enqueued images */
+					__( 'Scanned Media Library: %d image(s) queued.', 'neximage-optimizer' ),
+					$enqueued
+				);
+			}
 		} elseif ( 'scan_woo' === $action ) {
 			$enqueued = $this->plugin->worker->enqueue_unoptimized( true );
 			$message  = sprintf(
@@ -345,14 +357,29 @@ class SettingsPage {
 		$totals     = $this->plugin->stats->get_totals();
 		$counts     = $this->plugin->queue->get_counts();
 		$saved_mb   = round( ( $totals['saved_bytes'] ?? 0 ) / 1048576, 2 );
+		$backup_mb  = round( $this->plugin->backups->get_backup_size_bytes() / 1048576, 2 );
 		$active_tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'bulk';
 		if ( ! in_array( $active_tab, array( 'bulk', 'settings', 'about' ), true ) ) {
 			$active_tab = 'bulk';
 		}
 		?>
-		<div class="wrap">
+		<div class="wrap neximage-wrap">
+			<style>
+				.neximage-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin:16px 0}
+				.neximage-card{background:#fff;border:1px solid #dcdcde;border-radius:6px;padding:16px 20px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+				.neximage-card h3{margin:0 0 12px;font-size:14px;text-transform:uppercase;letter-spacing:.4px;color:#50575e;border-bottom:1px solid #f0f0f1;padding-bottom:8px}
+				.neximage-stat-row{display:flex;justify-content:space-between;margin:6px 0;font-size:13px}
+				.neximage-progress-wrap{background:#f0f0f1;border-radius:4px;height:10px;overflow:hidden;margin:10px 0}
+				.neximage-progress-bar{background:#2271b1;height:100%;transition:width .3s ease}
+				.neximage-action-group{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+				.neximage-badge{display:inline-block;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:600;text-transform:uppercase}
+				.neximage-badge-completed{background:#edfaef;color:#007017}
+				.neximage-badge-failed{background:#fcf0f1;color:#d63638}
+				.neximage-badge-processing{background:#f0f6fc;color:#2271b1}
+				.neximage-badge-pending{background:#f6f7f7;color:#50575e}
+			</style>
 			<h1><?php esc_html_e( 'NexImage Optimizer', 'neximage-optimizer' ); ?></h1>
-			<p><?php esc_html_e( '100% Free, Self-Hosted Image Optimization (WebP & AVIF) by Nextgenware.', 'neximage-optimizer' ); ?></p>
+			<p class="description"><?php esc_html_e( '100% Free, Self-Hosted Image Optimization (WebP & AVIF) by Nextgenware.', 'neximage-optimizer' ); ?></p>
 
 			<?php if ( ! empty( $conflicts ) ) : ?>
 				<div class="notice notice-warning inline" style="margin:12px 0;">
@@ -377,48 +404,59 @@ class SettingsPage {
 			</nav>
 
 			<div id="neximage-tab-bulk" class="neximage-tab-panel" style="<?php echo 'bulk' === $active_tab ? '' : 'display:none;'; ?>">
-			<div style="display:flex;gap:16px;flex-wrap:wrap;margin:16px 0;">
-				<div class="card" style="padding:12px 16px;min-width:220px;">
+			<?php
+			$total_q = (int) $counts['pending'] + (int) ( $counts['processing'] ?? 0 ) + (int) $counts['completed'] + (int) $counts['failed'];
+			$pct_q   = $total_q > 0 ? min( 100, round( ( (int) $counts['completed'] / $total_q ) * 100 ) ) : 0;
+			?>
+			<div class="neximage-grid">
+				<div class="neximage-card">
 					<h3><?php esc_html_e( 'Server Capabilities', 'neximage-optimizer' ); ?></h3>
-					<p><strong><?php esc_html_e( 'Active Engine:', 'neximage-optimizer' ); ?></strong> <?php echo esc_html( strtoupper( (string) $caps['active_engine'] ) ); ?></p>
-					<p><strong><?php esc_html_e( 'WebP Support:', 'neximage-optimizer' ); ?></strong> <?php echo $caps['webp_supported'] ? esc_html__( 'Yes', 'neximage-optimizer' ) : esc_html__( 'No', 'neximage-optimizer' ); ?></p>
-					<p><strong><?php esc_html_e( 'AVIF Support:', 'neximage-optimizer' ); ?></strong> <?php echo $caps['avif_supported'] ? esc_html__( 'Yes', 'neximage-optimizer' ) : esc_html__( 'No', 'neximage-optimizer' ); ?></p>
+					<div class="neximage-stat-row"><span><?php esc_html_e( 'Active Engine', 'neximage-optimizer' ); ?></span><strong><?php echo esc_html( strtoupper( (string) $caps['active_engine'] ) ); ?></strong></div>
+					<div class="neximage-stat-row"><span><?php esc_html_e( 'WebP Support', 'neximage-optimizer' ); ?></span><strong><?php echo $caps['webp_supported'] ? esc_html__( 'Yes', 'neximage-optimizer' ) : esc_html__( 'No', 'neximage-optimizer' ); ?></strong></div>
+					<div class="neximage-stat-row"><span><?php esc_html_e( 'AVIF Support', 'neximage-optimizer' ); ?></span><strong><?php echo $caps['avif_supported'] ? esc_html__( 'Yes', 'neximage-optimizer' ) : esc_html__( 'No', 'neximage-optimizer' ); ?></strong></div>
 				</div>
 
-				<div class="card" style="padding:12px 16px;min-width:220px;">
+				<div class="neximage-card">
 					<h3><?php esc_html_e( 'Storage Analytics', 'neximage-optimizer' ); ?></h3>
-					<p><strong><?php esc_html_e( 'Images Optimized:', 'neximage-optimizer' ); ?></strong> <span id="neximage-stat-optimized"><?php echo esc_html( (string) $totals['images_optimized'] ); ?></span></p>
-					<p><strong><?php esc_html_e( 'Total Saved:', 'neximage-optimizer' ); ?></strong> <span id="neximage-stat-saved"><?php echo esc_html( $saved_mb . ' MB' ); ?></span></p>
+					<div class="neximage-stat-row"><span><?php esc_html_e( 'Images Optimized', 'neximage-optimizer' ); ?></span><strong id="neximage-stat-optimized"><?php echo esc_html( (string) $totals['images_optimized'] ); ?></strong></div>
+					<div class="neximage-stat-row"><span><?php esc_html_e( 'Total Saved', 'neximage-optimizer' ); ?></span><strong id="neximage-stat-saved"><?php echo esc_html( $saved_mb . ' MB' ); ?></strong></div>
+					<div class="neximage-stat-row"><span><?php esc_html_e( 'Backup Storage', 'neximage-optimizer' ); ?></span><strong id="neximage-stat-backup"><?php echo esc_html( $backup_mb . ' MB' ); ?></strong></div>
 				</div>
 
-				<div class="card" style="padding:12px 16px;min-width:280px;">
-					<h3><?php esc_html_e( 'Bulk Queue', 'neximage-optimizer' ); ?></h3>
-					<p>
-						<?php esc_html_e( 'Job Status:', 'neximage-optimizer' ); ?>
+				<div class="neximage-card">
+					<h3><?php esc_html_e( 'Queue Overview', 'neximage-optimizer' ); ?></h3>
+					<div class="neximage-stat-row">
+						<span><?php esc_html_e( 'Job Status', 'neximage-optimizer' ); ?></span>
 						<strong id="neximage-job-running" style="color:<?php echo ! empty( $counts['processing'] ) ? '#d63638' : '#00a32a'; ?>;">
 							<?php echo ! empty( $counts['processing'] ) ? esc_html__( 'Running', 'neximage-optimizer' ) : esc_html__( 'Idle', 'neximage-optimizer' ); ?>
 						</strong>
-					</p>
-					<p>
-						<?php esc_html_e( 'Pending:', 'neximage-optimizer' ); ?> <strong id="neximage-q-pending"><?php echo esc_html( (string) $counts['pending'] ); ?></strong> |
-						<?php esc_html_e( 'In Progress:', 'neximage-optimizer' ); ?> <strong id="neximage-q-processing"><?php echo esc_html( (string) ( $counts['processing'] ?? 0 ) ); ?></strong> |
-						<?php esc_html_e( 'Completed:', 'neximage-optimizer' ); ?> <strong id="neximage-q-completed"><?php echo esc_html( (string) $counts['completed'] ); ?></strong> |
+					</div>
+					<div class="neximage-progress-wrap"><div id="neximage-progress-bar" class="neximage-progress-bar" style="width:<?php echo esc_attr( (string) $pct_q ); ?>%;"></div></div>
+					<p style="font-size:12px;margin:4px 0 0;color:#50575e;">
+						<?php esc_html_e( 'Pending:', 'neximage-optimizer' ); ?> <strong id="neximage-q-pending"><?php echo esc_html( (string) $counts['pending'] ); ?></strong> &bull;
+						<?php esc_html_e( 'In Progress:', 'neximage-optimizer' ); ?> <strong id="neximage-q-processing"><?php echo esc_html( (string) ( $counts['processing'] ?? 0 ) ); ?></strong> &bull;
+						<?php esc_html_e( 'Completed:', 'neximage-optimizer' ); ?> <strong id="neximage-q-completed"><?php echo esc_html( (string) $counts['completed'] ); ?></strong> &bull;
 						<?php esc_html_e( 'Failed:', 'neximage-optimizer' ); ?> <strong id="neximage-q-failed"><?php echo esc_html( (string) $counts['failed'] ); ?></strong>
 					</p>
-					<div id="neximage-ajax-controls" style="display:flex;gap:6px;flex-wrap:wrap;">
-						<button type="button" data-nex-action="scan" class="button neximage-ajax-btn"><?php esc_html_e( 'Scan Media', 'neximage-optimizer' ); ?></button>
-						<button type="button" data-nex-action="process_batch" class="button button-primary neximage-ajax-btn"><?php esc_html_e( 'Process Batch', 'neximage-optimizer' ); ?></button>
-						<button type="button" id="neximage-process-all" class="button button-secondary"><?php esc_html_e( 'Process All', 'neximage-optimizer' ); ?></button>
-						<?php if ( $woo_active ) : ?>
-							<button type="button" id="neximage-process-woo" class="button button-secondary"><?php esc_html_e( 'Process WooCommerce All', 'neximage-optimizer' ); ?></button>
-						<?php endif; ?>
-						<button type="button" data-nex-action="retry_failed" class="button neximage-ajax-btn"><?php esc_html_e( 'Retry Failed', 'neximage-optimizer' ); ?></button>
-						<button type="button" data-nex-action="optimize_custom_folders" class="button neximage-ajax-btn"><?php esc_html_e( 'Optimize Custom Folders', 'neximage-optimizer' ); ?></button>
-						<button type="button" data-nex-action="clean_orphans" class="button neximage-ajax-btn"><?php esc_html_e( 'Clean Orphaned Files', 'neximage-optimizer' ); ?></button>
-						<button type="button" id="neximage-refresh-status" class="button"><?php esc_html_e( 'Refresh Status', 'neximage-optimizer' ); ?></button>
-					</div>
-					<p id="neximage-ajax-status" style="margin-top:8px;font-style:italic;color:#2271b1;"></p>
 				</div>
+			</div>
+
+			<div class="neximage-card" style="margin-bottom:16px;">
+				<h3><?php esc_html_e( 'Bulk Actions', 'neximage-optimizer' ); ?></h3>
+				<div id="neximage-ajax-controls" class="neximage-action-group">
+					<button type="button" data-nex-action="scan" class="button neximage-ajax-btn"><span class="dashicons dashicons-search" style="vertical-align:text-bottom;"></span> <?php esc_html_e( 'Scan Media', 'neximage-optimizer' ); ?></button>
+					<button type="button" data-nex-action="process_batch" class="button button-secondary neximage-ajax-btn"><span class="dashicons dashicons-controls-play" style="vertical-align:text-bottom;"></span> <?php esc_html_e( 'Process Batch', 'neximage-optimizer' ); ?></button>
+					<button type="button" id="neximage-process-all" class="button button-secondary"><span class="dashicons dashicons-yes-alt" style="vertical-align:text-bottom;"></span> <?php esc_html_e( 'Process All', 'neximage-optimizer' ); ?></button>
+					<?php if ( $woo_active ) : ?>
+						<button type="button" id="neximage-process-woo" class="button button-secondary"><span class="dashicons dashicons-cart" style="vertical-align:text-bottom;"></span> <?php esc_html_e( 'Optimize WooCommerce', 'neximage-optimizer' ); ?></button>
+					<?php endif; ?>
+					<button type="button" data-nex-action="optimize_custom_folders" class="button neximage-ajax-btn"><span class="dashicons dashicons-portfolio" style="vertical-align:text-bottom;"></span> <?php esc_html_e( 'Optimize Custom Folders', 'neximage-optimizer' ); ?></button>
+					<span style="border-left:1px solid #dcdcde;height:20px;margin:0 4px;"></span>
+					<button type="button" data-nex-action="retry_failed" class="button neximage-ajax-btn" title="<?php esc_attr_e( 'Retry Failed', 'neximage-optimizer' ); ?>" aria-label="<?php esc_attr_e( 'Retry Failed', 'neximage-optimizer' ); ?>"><span class="dashicons dashicons-image-rotate" style="vertical-align:text-bottom;"></span></button>
+					<button type="button" data-nex-action="clean_orphans" class="button neximage-ajax-btn" title="<?php esc_attr_e( 'Clean Orphaned Files', 'neximage-optimizer' ); ?>" aria-label="<?php esc_attr_e( 'Clean Orphaned Files', 'neximage-optimizer' ); ?>"><span class="dashicons dashicons-trash" style="vertical-align:text-bottom;"></span></button>
+					<button type="button" id="neximage-refresh-status" class="button" title="<?php esc_attr_e( 'Refresh Status', 'neximage-optimizer' ); ?>" aria-label="<?php esc_attr_e( 'Refresh Status', 'neximage-optimizer' ); ?>"><span class="dashicons dashicons-update" style="vertical-align:text-bottom;"></span></button>
+				</div>
+				<p id="neximage-ajax-status" style="margin:10px 0 0;font-weight:500;color:#2271b1;"></p>
 			</div>
 
 			<h2><?php esc_html_e( 'Live Optimization Status', 'neximage-optimizer' ); ?></h2>
@@ -500,7 +538,9 @@ class SettingsPage {
 							<label><input type="checkbox" name="neximage_settings[optimize_thumbnails]" value="1" <?php checked( ! empty( $settings['optimize_thumbnails'] ) ); ?>> <?php esc_html_e( 'Optimize all WordPress thumbnail sizes', 'neximage-optimizer' ); ?></label><br>
 							<label><input type="checkbox" name="neximage_settings[backup_enabled]" value="1" <?php checked( ! empty( $settings['backup_enabled'] ) ); ?>> <?php esc_html_e( 'Backup original images before optimization', 'neximage-optimizer' ); ?></label><br>
 							<label><input type="checkbox" name="neximage_settings[strip_metadata]" value="1" <?php checked( ! empty( $settings['strip_metadata'] ) ); ?>> <?php esc_html_e( 'Strip EXIF metadata (preserve orientation)', 'neximage-optimizer' ); ?></label><br>
-							<label><input type="checkbox" name="neximage_settings[preserve_animated_gif]" value="1" <?php checked( ! empty( $settings['preserve_animated_gif'] ) ); ?>> <?php esc_html_e( 'Preserve animated GIFs', 'neximage-optimizer' ); ?></label>
+							<label><input type="checkbox" name="neximage_settings[preserve_animated_gif]" value="1" <?php checked( ! empty( $settings['preserve_animated_gif'] ) ); ?>> <?php esc_html_e( 'Preserve animated GIFs', 'neximage-optimizer' ); ?></label><br>
+							<label><input type="checkbox" name="neximage_settings[shorten_filenames]" value="1" <?php checked( ! empty( $settings['shorten_filenames'] ) ); ?>> <?php esc_html_e( 'Shorten long image filenames on upload', 'neximage-optimizer' ); ?></label>
+							(<?php esc_html_e( 'Max length:', 'neximage-optimizer' ); ?> <input type="number" min="20" max="150" name="neximage_settings[max_filename_length]" value="<?php echo esc_attr( (string) $settings['max_filename_length'] ); ?>" class="small-text"> <?php esc_html_e( 'chars', 'neximage-optimizer' ); ?>)
 						</td>
 					</tr>
 					<tr>
@@ -571,8 +611,9 @@ class SettingsPage {
 						<th scope="row"><?php esc_html_e( 'Server Rewrite Rules (Apache / Nginx)', 'neximage-optimizer' ); ?></th>
 						<td>
 							<p>
-								<button type="button" data-nex-action="apply_htaccess" class="button neximage-ajax-btn"><?php esc_html_e( 'Apply .htaccess Rules', 'neximage-optimizer' ); ?></button>
-								<button type="button" data-nex-action="remove_htaccess" class="button neximage-ajax-btn"><?php esc_html_e( 'Remove .htaccess Rules', 'neximage-optimizer' ); ?></button>
+								<button type="button" data-nex-action="apply_htaccess" class="button neximage-rewrite-btn"><?php esc_html_e( 'Apply .htaccess Rules', 'neximage-optimizer' ); ?></button>
+								<button type="button" data-nex-action="remove_htaccess" class="button neximage-rewrite-btn"><?php esc_html_e( 'Remove .htaccess Rules', 'neximage-optimizer' ); ?></button>
+								<span id="neximage-rewrite-status" style="margin-left:10px;font-weight:600;"></span>
 							</p>
 							<p class="description"><?php esc_html_e( 'Nginx configuration snippet (add to your server block):', 'neximage-optimizer' ); ?></p>
 							<textarea readonly rows="7" class="large-text code"><?php echo esc_textarea( $this->plugin->rewrite_rules->get_nginx_snippet() ); ?></textarea>
@@ -586,6 +627,7 @@ class SettingsPage {
 			<hr style="margin:24px 0;">
 			<div class="card" style="padding:14px 18px;max-width:720px;border-left:4px solid #d63638;">
 				<h3 style="color:#d63638;margin-top:0;"><?php esc_html_e( 'Danger Zone: Clear Original Backups', 'neximage-optimizer' ); ?></h3>
+				<p><?php esc_html_e( 'Current Backup Size:', 'neximage-optimizer' ); ?> <strong id="neximage-backup-size"><?php echo esc_html( $backup_mb . ' MB' ); ?></strong></p>
 				<p><?php esc_html_e( 'Warning: Deleting original backup images frees up disk space, but you will NO LONGER be able to restore original unoptimized images.', 'neximage-optimizer' ); ?></p>
 				<p>
 					<label>
@@ -781,6 +823,10 @@ class SettingsPage {
 							clearStatus.style.color = '#00a32a';
 							clearStatus.textContent = json.data.message;
 						}
+						const bSize = document.getElementById('neximage-backup-size');
+						const bStat = document.getElementById('neximage-stat-backup');
+						if (bSize) bSize.textContent = '0 MB';
+						if (bStat) bStat.textContent = '0 MB';
 						clearCheck.checked = false;
 					} catch (err) {
 						if (clearStatus) {
@@ -825,6 +871,29 @@ class SettingsPage {
 				});
 			});
 
+			const rewriteBtns = document.querySelectorAll('.neximage-rewrite-btn');
+			const rewriteStatus = document.getElementById('neximage-rewrite-status');
+			rewriteBtns.forEach(btn => {
+				btn.addEventListener('click', async () => {
+					if (rewriteStatus) {
+						rewriteStatus.style.color = '#2271b1';
+						rewriteStatus.textContent = 'Updating .htaccess...';
+					}
+					try {
+						const data = await sendAction(btn.dataset.nexAction);
+						if (rewriteStatus) {
+							rewriteStatus.style.color = '#00a32a';
+							rewriteStatus.textContent = data.message || 'Done.';
+						}
+					} catch (err) {
+						if (rewriteStatus) {
+							rewriteStatus.style.color = '#d63638';
+							rewriteStatus.textContent = err.message;
+						}
+					}
+				});
+			});
+
 			if (processAllBtn) {
 				processAllBtn.addEventListener('click', async () => {
 					if (runningAll) {
@@ -856,7 +925,7 @@ class SettingsPage {
 				processWooBtn.addEventListener('click', async () => {
 					if (runningAll) {
 						runningAll = false;
-						processWooBtn.textContent = 'Process WooCommerce All';
+						processWooBtn.textContent = 'Optimize WooCommerce';
 						return;
 					}
 					runningAll = true;
@@ -874,7 +943,7 @@ class SettingsPage {
 						if (statusEl) statusEl.textContent = err.message;
 					} finally {
 						runningAll = false;
-						processWooBtn.textContent = 'Process WooCommerce All';
+						processWooBtn.textContent = 'Optimize WooCommerce';
 						setBusy(false);
 					}
 				});
