@@ -37,6 +37,7 @@
 - **Apache & Nginx Rewrite Rules:** Built-in `.htaccess` manager and Nginx config snippet.
 - **Custom Folder Optimization & Orphan Cleanup:** Optimize theme/plugin folders and auto-clean `.webp`/`.avif`/backups on `delete_attachment`.
 - **Optional Redis / Memcached Object Cache:** Auto-detects Redis/Memcached to eliminate frontend `file_exists()` disk I/O.
+- **Upload Filename Shortener:** Automatically shortens overly long image filenames on upload (`wp_handle_upload_prefilter`) with zero broken links.
 - **WooCommerce & Multisite Ready:** Auto-detects WooCommerce and supports site-specific settings/backups.
 
 ---
@@ -71,6 +72,7 @@ neximage-optimizer/
         ├── CapabilityService.php       # Imagick/GD, Redis/Memcached, WooCommerce & conflict detection
         ├── CleanupService.php          # delete_attachment & orphaned WebP/AVIF cleanup
         ├── CustomFolderService.php     # Non-Media-Library folder optimizer
+        ├── FilenameShortenerService.php # Upload filename shortener (wp_handle_upload_prefilter)
         ├── OptimizerService.php        # Optimization orchestrator & cache invalidation
         ├── Settings.php                # Plugin settings & defaults
         └── StatsService.php            # Per-image & global storage savings analytics

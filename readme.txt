@@ -34,6 +34,7 @@ License URI: https://www.gnu.org/licenses/gpl-2.0.html
 * **Animated GIF & PNG Support:** Preserves animated GIFs and optimizes PNGs with alpha transparency.
 * **Native WordPress Delivery:** Serves AVIF/WebP via `<picture>` tags or `Accept` header rewrites while preserving `srcset`, `sizes`, and native `loading="lazy"`.
 * **WooCommerce & Multisite Ready:** Uses standard WordPress attachment APIs and supports site-specific settings and backups.
+* **Upload Filename Shortener:** Automatically shortens overly long image filenames on upload before saving to prevent URL/path issues with zero broken links.
 * **Conflict Detection:** Warns if other image optimization plugins are active.
 
 == Installation ==
