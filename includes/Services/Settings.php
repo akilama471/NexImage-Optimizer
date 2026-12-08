@@ -38,6 +38,8 @@ class Settings {
 			'max_height'                 => 2560,
 			'strip_metadata'             => true,
 			'preserve_animated_gif'      => true,
+			'shorten_filenames'          => false,
+			'max_filename_length'        => 50,
 			'backup_enabled'             => true,
 			'delivery_method'            => 'picture', // none | picture | accept_header
 			'excluded_directories'       => '',

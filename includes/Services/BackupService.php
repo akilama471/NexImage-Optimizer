@@ -140,6 +140,31 @@ class BackupService {
 	}
 
 	/**
+	 * Calculate total size of backup directory in bytes.
+	 *
+	 * @return int
+	 */
+	public function get_backup_size_bytes(): int {
+		$backup_dir = $this->get_backup_base_dir();
+		if ( ! is_dir( $backup_dir ) ) {
+			return 0;
+		}
+
+		$bytes    = 0;
+		$iterator = new \RecursiveIteratorIterator(
+			new \RecursiveDirectoryIterator( $backup_dir, \FilesystemIterator::SKIP_DOTS )
+		);
+
+		foreach ( $iterator as $file_info ) {
+			if ( $file_info->isFile() ) {
+				$bytes += $file_info->getSize();
+			}
+		}
+
+		return $bytes;
+	}
+
+	/**
 	 * Delete all original backup files for the current site.
 	 *
 	 * @return bool

@@ -90,18 +90,19 @@ class QueueWorker {
 		);
 
 		if ( $woo_only ) {
-			$product_ids = get_posts(
-				array(
-					'post_type'      => array( 'product', 'product_variation' ),
-					'post_status'    => 'any',
-					'posts_per_page' => -1,
-					'fields'         => 'ids',
-				)
-			);
-			if ( empty( $product_ids ) ) {
+			$woo_ids = $this->get_woo_attachment_ids();
+			if ( empty( $woo_ids ) ) {
 				return 0;
 			}
-			$args['post_parent__in'] = $product_ids;
+			// Remove any non-WooCommerce pending items so "Process WooCommerce All" only processes WooCommerce images.
+			if ( $force_woo_only ) {
+				global $wpdb;
+				$table        = QueueRepository::table_name();
+				$placeholders = implode( ',', array_fill( 0, count( $woo_ids ), '%d' ) );
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE status = 'pending' AND attachment_id NOT IN ({$placeholders})", ...$woo_ids ) );
+			}
+			$args['post__in'] = $woo_ids;
 		}
 
 		$query = new \WP_Query( $args );
@@ -113,5 +114,94 @@ class QueueWorker {
 		}
 
 		return $count;
+	}
+
+	/**
+	 * Count unoptimized WooCommerce product, brand, and category images.
+	 *
+	 * @return int
+	 */
+	public function count_unoptimized_woo(): int {
+		$woo_ids = $this->get_woo_attachment_ids();
+		if ( empty( $woo_ids ) ) {
+			return 0;
+		}
+
+		$query = new \WP_Query(
+			array(
+				'post_type'      => 'attachment',
+				'post_mime_type' => 'image',
+				'post_status'    => 'inherit',
+				'post__in'       => $woo_ids,
+				'posts_per_page' => 500,
+				'fields'         => 'ids',
+				'meta_query'     => array(
+					array(
+						'key'     => '_neximage_status',
+						'compare' => 'NOT EXISTS',
+					),
+				),
+			)
+		);
+
+		return count( $query->posts );
+	}
+
+	/**
+	 * Collect attachment IDs belonging to WooCommerce Products, Variations, Categories, and Brands.
+	 *
+	 * @return array<int, int>
+	 */
+	private function get_woo_attachment_ids(): array {
+		global $wpdb;
+		$ids = array();
+
+		$product_ids = get_posts(
+			array(
+				'post_type'      => array( 'product', 'product_variation' ),
+				'post_status'    => 'any',
+				'posts_per_page' => -1,
+				'fields'         => 'ids',
+			)
+		);
+
+		if ( ! empty( $product_ids ) ) {
+			$placeholders = implode( ',', array_fill( 0, count( $product_ids ), '%d' ) );
+
+			// 1. Attachments with post_parent in products/variations.
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$parent_imgs = $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'attachment' AND post_parent IN ({$placeholders})", ...$product_ids ) );
+			foreach ( (array) $parent_imgs as $img_id ) {
+				$ids[] = (int) $img_id;
+			}
+
+			// 2. Featured (_thumbnail_id) and gallery (_product_image_gallery) images.
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$meta_vals = $wpdb->get_col( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE meta_key IN ('_thumbnail_id', '_product_image_gallery') AND post_id IN ({$placeholders})", ...$product_ids ) );
+			foreach ( (array) $meta_vals as $val ) {
+				foreach ( explode( ',', (string) $val ) as $part ) {
+					$part = absint( trim( $part ) );
+					if ( $part > 0 ) {
+						$ids[] = $part;
+					}
+				}
+			}
+		}
+
+		// 3. WooCommerce Product Category (product_cat) and Brand (product_brand) thumbnails.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$term_imgs = $wpdb->get_col(
+			"SELECT tm.meta_value FROM {$wpdb->termmeta} tm
+			 INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_id = tm.term_id
+			 WHERE tm.meta_key = 'thumbnail_id' AND tt.taxonomy IN ('product_cat', 'product_brand')"
+		);
+		foreach ( (array) $term_imgs as $img_id ) {
+			$img_id = absint( $img_id );
+			if ( $img_id > 0 ) {
+				$ids[] = $img_id;
+			}
+		}
+
+		return array_values( array_unique( array_filter( $ids ) ) );
 	}
 }
